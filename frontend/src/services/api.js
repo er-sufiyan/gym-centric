@@ -152,11 +152,12 @@ export const apiRegenerateAttendanceQr = (gymId) =>
   });
 
 /**
- * Download the current calendar-month (1st to month end) Attendance History PDF for owner offline records.
+ * Download the current calendar-month (or specific date YYYY-MM-DD) Attendance History PDF for owner offline records.
  */
-export async function downloadMonthlyAttendancePdf(gymId) {
+export async function downloadMonthlyAttendancePdf(gymId, dateKey = '') {
   const token = getActiveAuthToken();
-  const res = await fetch(`${API_BASE}/gyms/${gymId}/attendance/pdf`, {
+  const qs = dateKey ? `?date=${encodeURIComponent(dateKey)}` : '';
+  const res = await fetch(`${API_BASE}/gyms/${gymId}/attendance/pdf${qs}`, {
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {})
     }

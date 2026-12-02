@@ -1643,12 +1643,19 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
     }
 
     const calendarMonth = getIstCalendarMonthRange();
-    const docs = await Attendance.find({
-      gymId,
-      dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
-    })
-      .sort({ checkedInAt: 1 })
-      .limit(5000);
+    const requestedDate = String(req.query?.date || '').trim();
+    const isDaily = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate);
+
+    const query = isDaily
+      ? { gymId, dateKey: requestedDate }
+      : { gymId, dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey } };
+
+    const [docs, allGymMembers] = await Promise.all([
+      Attendance.find(query).sort({ checkedInAt: 1 }).limit(5000),
+      isDaily
+        ? Promise.resolve([])
+        : Member.find({ gymId }).select('name rollNo shift planName')
+    ]);
 
     const grantedLogs = docs.filter((d) => d.status === 'GRANTED');
     const deniedLogs = docs.filter((d) => d.status === 'DENIED');
@@ -1656,6 +1663,20 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
     const memberMap = new Map();
     let morningCount = 0;
     let eveningCount = 0;
+
+    if (!isDaily && Array.isArray(allGymMembers)) {
+      allGymMembers.forEach((mem) => {
+        memberMap.set(String(mem._id), {
+          memberName: mem.name || 'Member',
+          rollNo: mem.rollNo || '--',
+          shift: mem.shift || 'MORNING',
+          planName: mem.planName || '--',
+          distinctDays: new Set(),
+          totalCheckIns: 0,
+          lastCheckedInAt: null
+        });
+      });
+    }
 
     grantedLogs.forEach((doc) => {
       if (doc.shift === 'EVENING') eveningCount += 1;
@@ -1676,7 +1697,7 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
       const entry = memberMap.get(key);
       entry.distinctDays.add(doc.dateKey);
       entry.totalCheckIns += 1;
-      if (new Date(doc.checkedInAt).getTime() > new Date(entry.lastCheckedInAt).getTime()) {
+      if (!entry.lastCheckedInAt || new Date(doc.checkedInAt).getTime() > new Date(entry.lastCheckedInAt).getTime()) {
         entry.lastCheckedInAt = doc.checkedInAt;
       }
     });
@@ -1689,31 +1710,37 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
         planName: entry.planName,
         daysPresent: entry.distinctDays.size,
         totalCheckIns: entry.totalCheckIns,
-        lastVisitLabel: `${formatDisplayDate(entry.lastCheckedInAt)}`
+        lastVisitLabel: entry.lastCheckedInAt ? `${formatDisplayDate(entry.lastCheckedInAt)}` : 'Not Visited'
       }))
       .sort((a, b) => b.daysPresent - a.daysPresent || b.totalCheckIns - a.totalCheckIns || a.memberName.localeCompare(b.memberName));
 
+    const uniqueAttendedMembersCount = memberSummary.filter((m) => m.daysPresent > 0).length;
+
     const generatedAtLabel = `${formatDisplayDate(new Date())}, ${formatAttendanceTime(new Date())}`;
     const { hourlyStats, peakHour } = buildHourlyRushStats(grantedLogs);
+    const dailyDisplayDate = isDaily
+      ? formatDisplayDate(new Date(`${requestedDate}T00:00:00+05:30`))
+      : '';
 
     const pdfBuffer = await generateMonthlyAttendancePdf({
       gymName: gym.gymName,
       city: gym.city || 'India',
-      monthLabel: calendarMonth.monthLabel,
-      monthStartLabel: calendarMonth.monthStartLabel,
-      monthEndLabel: calendarMonth.monthEndLabel,
+      isDaily,
+      monthLabel: isDaily ? dailyDisplayDate : calendarMonth.monthLabel,
+      monthStartLabel: isDaily ? dailyDisplayDate : calendarMonth.monthStartLabel,
+      monthEndLabel: isDaily ? dailyDisplayDate : calendarMonth.monthEndLabel,
       generatedAtLabel,
       summary: {
         grantedCount: grantedLogs.length,
-        uniqueMembers: memberSummary.length,
+        uniqueMembers: uniqueAttendedMembersCount,
         morningCount,
         eveningCount,
         deniedCount: deniedLogs.length,
         peakHourLabel: peakHour ? `${peakHour.label} (${peakHour.count})` : 'N/A'
       },
-      hourlyStats,
+      hourlyStats: isDaily ? hourlyStats : [],
       memberSummary,
-      logs: docs.map(serializeAttendance)
+      logs: isDaily ? docs.map(serializeAttendance) : []
     });
 
     const safeGymSlug = String(gym.gymName || 'gym')
@@ -1724,7 +1751,9 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="attendance-${safeGymSlug}-${calendarMonth.monthStartKey}-to-${calendarMonth.monthEndKey}.pdf"`
+      isDaily
+        ? `attachment; filename="attendance-${safeGymSlug}-${requestedDate}.pdf"`
+        : `attachment; filename="attendance-${safeGymSlug}-${calendarMonth.monthStartKey}-to-${calendarMonth.monthEndKey}.pdf"`
     );
     return res.send(pdfBuffer);
   } catch (error) {

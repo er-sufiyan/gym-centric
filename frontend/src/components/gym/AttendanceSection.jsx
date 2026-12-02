@@ -187,6 +187,7 @@ export default function AttendanceSection({
   const [manualRoll, setManualRoll] = useState('');
   const [isMarkingManual, setIsMarkingManual] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [isDownloadingDailyPdf, setIsDownloadingDailyPdf] = useState(false);
   const [calendarMonthMeta, setCalendarMonthMeta] = useState(null);
   const [hourlyStats, setHourlyStats] = useState([]);
   const [peakHour, setPeakHour] = useState(null);
@@ -455,14 +456,17 @@ export default function AttendanceSection({
     }
   };
 
-  const handleDownloadMonthlyPdf = async () => {
+  const triggerAttendancePdfDownload = async (dateKey = '') => {
     if (!dbConnected || !gymProfile?.id) {
-      showToast?.('Connect to backend database to export Monthly Attendance PDF.');
+      showToast?.('Connect to backend database to export Attendance PDF.');
       return;
     }
-    setIsDownloadingPdf(true);
+    const isDaily = Boolean(dateKey);
+    if (isDaily) setIsDownloadingDailyPdf(true);
+    else setIsDownloadingPdf(true);
+
     try {
-      const { blobUrl, fileName } = await downloadMonthlyAttendancePdf(gymProfile.id);
+      const { blobUrl, fileName } = await downloadMonthlyAttendancePdf(gymProfile.id, dateKey);
       const link = document.createElement('a');
       link.href = blobUrl;
       link.download = fileName;
@@ -470,13 +474,24 @@ export default function AttendanceSection({
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
-      showToast?.(`${calendarMonthInfo.monthLabel} Attendance PDF downloaded for offline records.`);
+      showToast?.(
+        isDaily
+          ? `Attendance PDF for ${dateKey} downloaded.`
+          : `${calendarMonthInfo.monthLabel} Attendance PDF downloaded for offline records.`
+      );
     } catch (err) {
-      showToast?.(err?.message || 'Failed to download monthly attendance PDF.');
+      showToast?.(err?.message || 'Failed to download attendance PDF.');
     } finally {
-      setIsDownloadingPdf(false);
+      if (isDaily) setIsDownloadingDailyPdf(false);
+      else setIsDownloadingPdf(false);
     }
   };
+
+  const handleDownloadMonthlyPdf = () => triggerAttendancePdfDownload('');
+  const handleDownloadDailyPdf = () =>
+    triggerAttendancePdfDownload(
+      selectedDate && selectedDate !== 'ALL' ? selectedDate : getTodayDateKey()
+    );
 
   const filteredLogs = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -790,7 +805,7 @@ export default function AttendanceSection({
             </div>
             {peakHour ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-extrabold self-start sm:self-center">
-                Peak Rush: {peakHour.label} ({peakHour.count} check-ins)
+                Peak Rush: {peakHour.label} ({peakHour.count} {peakHour.count === 1 ? 'check-in' : 'check-ins'})
               </span>
             ) : (
               <span className="text-[11px] text-slate-500">No check-ins recorded this month yet</span>
@@ -946,6 +961,23 @@ export default function AttendanceSection({
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleDownloadDailyPdf}
+              disabled={isDownloadingDailyPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] transition-colors disabled:opacity-60"
+              title={`Download attendance PDF for ${selectedDate && selectedDate !== 'ALL' ? selectedDate : 'today'}`}
+            >
+              <Download className={`w-3.5 h-3.5 ${isDownloadingDailyPdf ? 'animate-bounce' : ''}`} />
+              <span>
+                {isDownloadingDailyPdf
+                  ? 'PDF...'
+                  : selectedDate && selectedDate !== 'ALL' && selectedDate !== getTodayDateKey()
+                  ? 'Day PDF'
+                  : 'Today PDF'}
+              </span>
+            </button>
 
             <button
               type="button"
