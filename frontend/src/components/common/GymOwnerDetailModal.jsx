@@ -132,7 +132,11 @@ export default function GymOwnerDetailModal({
               </p>
               <p className="text-sm font-extrabold text-cyan-300 mt-1.5">{gym.saasPlan} PLAN</p>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {gym.saasPlan === 'PRO' ? 'QR Scanner + Marketing' : 'Core Gym Register'}
+                {gym.saasPlan === 'PRO+'
+                  ? 'QR Attendance + Marketing (800)'
+                  : gym.saasPlan === 'PRO'
+                  ? 'QR Scanner + Marketing (500)'
+                  : 'Core Gym Register (200)'}
               </p>
             </div>
 

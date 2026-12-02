@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const Gym = require('../models/Gym');
 const GymPlan = require('../models/GymPlan');
 const Member = require('../models/Member');
@@ -6,6 +7,7 @@ const SaasPayment = require('../models/SaasPayment');
 const GymLedgerEntry = require('../models/GymLedgerEntry');
 const PlatformSettings = require('../models/PlatformSettings');
 const AuditLog = require('../models/AuditLog');
+const Attendance = require('../models/Attendance');
 const { getEndOfMonthDate, runRetentionCleanup } = require('../services/cleanupService');
 const { getUploadAuthParams, deleteImageKitFiles } = require('../services/imagekitService');
 const { generateReceiptPdf } = require('../services/pdfReceiptService');
@@ -333,11 +335,13 @@ exports.createGymOwner = async (req, res) => {
     const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
     const priceMap = {
       BASE: { '10_DAYS': 0, '1_MONTH': 2000, '3_MONTHS': 5000, '6_MONTHS': 10000, '1_YEAR': 18000 },
-      PRO: { '10_DAYS': 0, '1_MONTH': 3000, '3_MONTHS': 8000, '6_MONTHS': 15000, '1_YEAR': 26000 }
+      PRO: { '10_DAYS': 0, '1_MONTH': 3000, '3_MONTHS': 8000, '6_MONTHS': 15000, '1_YEAR': 26000 },
+      'PRO+': { '10_DAYS': 0, '1_MONTH': 5000, '3_MONTHS': 12500, '6_MONTHS': 22500, '1_YEAR': 40000 }
     };
+    const resolvedPlan = ['BASE', 'PRO', 'PRO+'].includes(saasPlan) ? saasPlan : 'PRO';
 
     const days = durationMap[duration] || 30;
-    const amount = priceMap[saasPlan]?.[duration] ?? 2000;
+    const amount = priceMap[resolvedPlan]?.[duration] ?? 2000;
     const validUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
     const gym = await Gym.create({
@@ -348,7 +352,7 @@ exports.createGymOwner = async (req, res) => {
       city: (city || 'India').trim(),
       address: (address || city || 'India').trim(),
       password,
-      saasPlan,
+      saasPlan: resolvedPlan,
       validUntil,
       status: 'ACTIVE',
       joinedDate: new Date()
@@ -367,7 +371,7 @@ exports.createGymOwner = async (req, res) => {
       invoiceNo,
       amount,
       mode: paymentMode,
-      notes: `New ${saasPlan} Onboarding (${duration.replace('_', ' ')})`,
+      notes: `New ${resolvedPlan} Onboarding (${duration.replace('_', ' ')})`,
       paymentDate: new Date()
     });
 
@@ -426,6 +430,7 @@ exports.deleteGymOwner = async (req, res) => {
       Payment.deleteMany({ gymId: gym._id }),
       SaasPayment.deleteMany({ gymId: gym._id }),
       GymLedgerEntry.deleteMany({ gymId: gym._id }),
+      Attendance.deleteMany({ gymId: gym._id }),
       memberFileIds.length > 0 ? deleteImageKitFiles(memberFileIds) : Promise.resolve()
     ]);
 
@@ -456,11 +461,12 @@ exports.updateGymPlan = async (req, res) => {
     const gym = await Gym.findById(req.params.gymId);
     if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
 
+    const resolvedPlan = ['BASE', 'PRO', 'PRO+'].includes(saasPlan) ? saasPlan : gym.saasPlan;
     const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
     const days = durationMap[duration] || 30;
     const nextExpiry = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
-    gym.saasPlan = saasPlan;
+    gym.saasPlan = resolvedPlan;
     gym.status = 'ACTIVE';
     gym.validUntil = nextExpiry;
     await gym.save({ validateBeforeSave: false });
@@ -473,7 +479,7 @@ exports.updateGymPlan = async (req, res) => {
       invoiceNo,
       amount: Number(amount),
       mode: paymentMode,
-      notes: `${saasPlan} Plan (${duration.replace('_', ' ')})`,
+      notes: `${resolvedPlan} Plan (${duration.replace('_', ' ')})`,
       paymentDate: new Date()
     });
 
@@ -561,7 +567,7 @@ exports.createMember = async (req, res) => {
     if (!gymDoc) {
       return res.status(404).json({ success: false, message: 'Gym not found' });
     }
-    const memberLimit = gymDoc.saasPlan === 'PRO' ? 500 : 200;
+    const memberLimit = gymDoc.saasPlan === 'PRO+' ? 800 : gymDoc.saasPlan === 'PRO' ? 500 : 200;
     if (currentMemberCount >= memberLimit) {
       return res.status(403).json({
         success: false,
@@ -770,6 +776,7 @@ exports.deleteMember = async (req, res) => {
     await Promise.all([
       Payment.deleteMany({ gymId, memberId }),
       GymLedgerEntry.deleteMany({ gymId, memberId }),
+      Attendance.deleteMany({ gymId, memberId }),
       deleted.photoFileId ? deleteImageKitFiles([deleted.photoFileId]) : Promise.resolve(),
       AuditLog.create({
         gymId,
@@ -991,13 +998,140 @@ exports.getImageKitAuth = async (req, res) => {
   }
 };
 
+function getIstDateKey(date = new Date()) {
+  return new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function formatAttendanceTime(date = new Date()) {
+  return new Date(date).toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
+function serializeAttendance(a) {
+  return {
+    id: String(a._id),
+    gymId: String(a.gymId),
+    memberId: String(a.memberId),
+    memberName: a.memberName,
+    rollNo: a.rollNo,
+    phone: a.phone || '',
+    shift: a.shift || 'MORNING',
+    planName: a.planName || '',
+    dateKey: a.dateKey,
+    checkedInAt: a.checkedInAt,
+    timeLabel: formatAttendanceTime(a.checkedInAt),
+    source: a.source || 'MOBILE_QR',
+    status: a.status || 'GRANTED',
+    reason: a.reason || ''
+  };
+}
+
+async function ensureGymAttendanceToken(gym) {
+  if (gym.attendanceQrToken && gym.attendanceQrToken.trim()) {
+    return gym.attendanceQrToken.trim();
+  }
+  const token = crypto.randomBytes(12).toString('hex');
+  gym.attendanceQrToken = token;
+  await gym.save({ validateBeforeSave: false });
+  return token;
+}
+
+async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_SCAN' }) {
+  const now = new Date();
+  const dateKey = getIstDateKey(now);
+  const daysLeft = calcDaysLeft(member.expiryDate);
+  const isExpiredByDate = daysLeft <= 0;
+
+  if (member.status !== 'ACTIVE' || isExpiredByDate) {
+    if (isExpiredByDate && member.status === 'ACTIVE') {
+      member.status = 'EXPIRED';
+      await member.save();
+    }
+    const reason = member.status === 'INACTIVE' ? 'Membership Paused' : 'Membership Expired';
+    const record = await Attendance.create({
+      gymId,
+      memberId: member._id,
+      memberName: member.name,
+      rollNo: member.rollNo,
+      phone: member.phone || '',
+      shift: member.shift || 'MORNING',
+      planName: member.planName || '',
+      dateKey,
+      checkedInAt: now,
+      source,
+      status: 'DENIED',
+      reason
+    });
+    return {
+      access: 'DENIED',
+      alreadyMarked: false,
+      reason,
+      member,
+      record
+    };
+  }
+
+  // Prevent accidental double-tap / browser refresh spam within 10 minutes
+  if (source === 'MOBILE_QR') {
+    const tenMinutesAgo = new Date(now.getTime() - 10 * 60 * 1000);
+    const recentRecord = await Attendance.findOne({
+      gymId,
+      memberId: member._id,
+      dateKey,
+      status: 'GRANTED',
+      checkedInAt: { $gte: tenMinutesAgo }
+    }).sort({ checkedInAt: -1 });
+
+    if (recentRecord) {
+      return {
+        access: 'GRANTED',
+        alreadyMarked: true,
+        reason: 'Already checked in recently',
+        member,
+        record: recentRecord
+      };
+    }
+  }
+
+  member.totalCheckIns = (member.totalCheckIns || 0) + 1;
+  member.lastInteractionDate = now;
+  await member.save();
+
+  const record = await Attendance.create({
+    gymId,
+    memberId: member._id,
+    memberName: member.name,
+    rollNo: member.rollNo,
+    phone: member.phone || '',
+    shift: member.shift || 'MORNING',
+    planName: member.planName || '',
+    dateKey,
+    checkedInAt: now,
+    source,
+    status: 'GRANTED',
+    reason: source === 'MOBILE_QR' ? 'Mobile QR Check-In' : source === 'MANUAL' ? 'Manual Check-In' : 'Owner Scan'
+  });
+
+  return {
+    access: 'GRANTED',
+    alreadyMarked: false,
+    reason: record.reason,
+    member,
+    record
+  };
+}
+
 /**
  * POST /api/dashboard/gyms/:gymId/check-in
  */
 exports.recordMemberCheckIn = async (req, res) => {
   try {
     const { gymId } = req.params;
-    const { qrCode = '', memberId = '', rollNo = '' } = req.body || {};
+    const { qrCode = '', memberId = '', rollNo = '', source = 'OWNER_SCAN' } = req.body || {};
 
     let member = null;
     if (memberId) {
@@ -1021,29 +1155,201 @@ exports.recordMemberCheckIn = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Member QR pass not found in this gym.' });
     }
 
-    const daysLeft = calcDaysLeft(member.expiryDate);
-    const isExpiredByDate = daysLeft <= 0;
-
-    if (member.status !== 'ACTIVE' || isExpiredByDate) {
-      if (isExpiredByDate && member.status === 'ACTIVE') {
-        member.status = 'EXPIRED';
-        await member.save();
-      }
-      return res.status(200).json({
-        success: true,
-        access: 'DENIED',
-        member: serializeMember(member)
-      });
-    }
-
-    member.totalCheckIns = (member.totalCheckIns || 0) + 1;
-    member.lastInteractionDate = new Date();
-    await member.save();
+    const safeSource = ['OWNER_SCAN', 'MANUAL'].includes(source) ? source : 'OWNER_SCAN';
+    const result = await processMemberAttendanceCheckIn({ gymId, member, source: safeSource });
 
     return res.status(200).json({
       success: true,
-      access: 'GRANTED',
-      member: serializeMember(member)
+      access: result.access,
+      alreadyMarked: result.alreadyMarked,
+      reason: result.reason,
+      member: serializeMember(result.member),
+      attendanceRecord: serializeAttendance(result.record)
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /api/dashboard/gyms/:gymId/attendance
+ * Returns gym's attendance QR token + saved attendance logs for date (PRO+)
+ */
+exports.getGymAttendance = async (req, res) => {
+  try {
+    const { gymId } = req.params;
+    const gym = await Gym.findById(gymId);
+    if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
+
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({
+        success: false,
+        message: 'Attendance QR & Register is available on the PRO+ plan.'
+      });
+    }
+
+    const attendanceQrToken = await ensureGymAttendanceToken(gym);
+    const requestedDate = String(req.query?.date || '').trim();
+    const dateKey = requestedDate || getIstDateKey();
+
+    const query = dateKey === 'ALL' ? { gymId } : { gymId, dateKey };
+    const docs = await Attendance.find(query).sort({ checkedInAt: -1 }).limit(300);
+
+    return res.status(200).json({
+      success: true,
+      attendanceQrToken,
+      dateKey,
+      logs: docs.map(serializeAttendance)
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /api/dashboard/gyms/:gymId/attendance/qr-regenerate
+ * Rotates the gym's attendance QR token so old printed QRs stop working (PRO+)
+ */
+exports.regenerateAttendanceQr = async (req, res) => {
+  try {
+    const { gymId } = req.params;
+    const gym = await Gym.findById(gymId);
+    if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
+
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({
+        success: false,
+        message: 'Attendance QR is available on the PRO+ plan.'
+      });
+    }
+
+    const token = crypto.randomBytes(12).toString('hex');
+    gym.attendanceQrToken = token;
+    await gym.save({ validateBeforeSave: false });
+
+    return res.status(200).json({
+      success: true,
+      attendanceQrToken: token
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /api/dashboard/public/attendance/gym-info?gymId=...&token=...
+ * Public endpoint opened when a member scans the gym owner's QR code with their mobile phone camera
+ */
+exports.getPublicAttendanceGymInfo = async (req, res) => {
+  try {
+    const gymId = String(req.query?.gymId || '').trim();
+    const token = String(req.query?.token || '').trim();
+    if (!gymId || !token) {
+      return res.status(400).json({ success: false, message: 'Invalid attendance QR code.' });
+    }
+
+    const gym = await Gym.findById(gymId).select('gymName city status validUntil saasPlan attendanceQrToken');
+    if (!gym || !gym.attendanceQrToken || gym.attendanceQrToken !== token) {
+      return res.status(404).json({ success: false, message: 'This attendance QR code is invalid or has been reset by the gym owner.' });
+    }
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({ success: false, message: 'QR attendance is not enabled for this gym.' });
+    }
+    if (!gym.isSubscriptionActive()) {
+      return res.status(403).json({ success: false, message: 'This gym workspace is currently paused.' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      gym: {
+        id: String(gym._id),
+        gymName: gym.gymName,
+        city: gym.city || 'India',
+        logoInitial: getInitials(gym.gymName)
+      }
+    });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: 'Invalid attendance QR link.' });
+  }
+};
+
+/**
+ * POST /api/dashboard/public/attendance/check-in
+ * Public endpoint called when a member submits Roll No. or Phone after scanning the gym QR on their mobile
+ */
+exports.publicMobileCheckIn = async (req, res) => {
+  try {
+    const { gymId = '', token = '', identifier = '', rollNo = '', phone = '' } = req.body || {};
+    const cleanGymId = String(gymId || '').trim();
+    const cleanToken = String(token || '').trim();
+    const rawInput = String(identifier || rollNo || phone || '').trim();
+
+    if (!cleanGymId || !cleanToken) {
+      return res.status(400).json({ success: false, message: 'Invalid attendance QR code.' });
+    }
+    if (!rawInput) {
+      return res.status(400).json({ success: false, message: 'Please enter your Roll No. or registered mobile number.' });
+    }
+
+    const gym = await Gym.findById(cleanGymId);
+    if (!gym || !gym.attendanceQrToken || gym.attendanceQrToken !== cleanToken) {
+      return res.status(404).json({ success: false, message: 'This attendance QR code is invalid or expired. Scan the latest QR at the gym.' });
+    }
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({ success: false, message: 'QR attendance is not active on this gym plan.' });
+    }
+    if (!gym.isSubscriptionActive()) {
+      return res.status(403).json({ success: false, message: 'This gym workspace is currently paused.' });
+    }
+
+    const normalizedRoll = rawInput.replace(/^#/, '').trim();
+    const digits = rawInput.replace(/\D/g, '');
+    const last10 = digits.slice(-10);
+
+    let member = await Member.findOne({ gymId: gym._id, rollNo: normalizedRoll });
+    if (!member && last10.length === 10) {
+      member = await Member.findOne({
+        gymId: gym._id,
+        $or: [
+          { phone: rawInput },
+          { phone: { $regex: `${last10.split('').join('[\\s-]*')}$` } }
+        ]
+      });
+    }
+
+    if (!member) {
+      return res.status(404).json({
+        success: false,
+        message: `No member found matching "${rawInput}" in ${gym.gymName}. Check your Roll No. or mobile number.`
+      });
+    }
+
+    const result = await processMemberAttendanceCheckIn({
+      gymId: gym._id,
+      member,
+      source: 'MOBILE_QR'
+    });
+    const serialized = serializeMember(result.member);
+
+    return res.status(200).json({
+      success: true,
+      access: result.access,
+      alreadyMarked: result.alreadyMarked,
+      reason: result.reason,
+      checkedInAt: result.record.checkedInAt,
+      timeLabel: formatAttendanceTime(result.record.checkedInAt),
+      dateKey: result.record.dateKey,
+      gymName: gym.gymName,
+      member: {
+        name: serialized.name,
+        rollNo: serialized.rollNo,
+        shift: serialized.shift,
+        planName: serialized.planName,
+        expiryDate: serialized.expiryDate,
+        daysLeft: serialized.daysLeft,
+        status: serialized.status,
+        totalCheckIns: serialized.totalCheckIns
+      }
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

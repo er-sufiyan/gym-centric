@@ -572,6 +572,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                 >
                   <option value="BASE">Base Plan (Up to 200 Members • 30 Days Active)</option>
                   <option value="PRO">Pro Plan (Up to 500 Members • QR Pass & Marketing • 30 Days Active)</option>
+                  <option value="PRO+">Pro+ Plan (Up to 800 Members • QR Attendance & Marketing • ₹5,000/mo)</option>
                 </select>
               </div>
 

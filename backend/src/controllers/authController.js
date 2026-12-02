@@ -356,7 +356,7 @@ exports.register = async (req, res) => {
       city: cleanCity,
       address: (address || cleanCity).trim(),
       password: password && password.length >= 6 ? password : `otp_${last10}_${Date.now()}`,
-      saasPlan: saasPlan === 'PRO' ? 'PRO' : 'BASE',
+      saasPlan: ['PRO', 'PRO+'].includes(saasPlan) ? saasPlan : 'BASE',
       validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       status: 'ACTIVE',
       otp,
@@ -368,7 +368,7 @@ exports.register = async (req, res) => {
       { gymId: gym._id, name: '3 Months Value Pack', price: 3200, durationDays: 90 }
     ]);
 
-    const initialPlanAmount = gym.saasPlan === 'PRO' ? 5000 : 3000;
+    const initialPlanAmount = gym.saasPlan === 'PRO+' ? 5000 : gym.saasPlan === 'PRO' ? 3000 : 2000;
     await SaasPayment.create({
       gymId: gym._id,
       gymName: gym.gymName,

@@ -33,7 +33,15 @@ function findMatchingMember(membersList, rawCode) {
   );
 }
 
-export default function InAppQrScanner({ isOpen, onClose, members = [], onMemberFound }) {
+export default function InAppQrScanner({
+  isOpen,
+  onClose,
+  members = [],
+  onMemberFound,
+  title = 'Scan Member QR Pass',
+  subtitle = 'Scan QR to view full member details',
+  submitLabel = 'View Details'
+}) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -295,9 +303,9 @@ export default function InAppQrScanner({ isOpen, onClose, members = [], onMember
               <Camera className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">Scan Member QR Pass</h3>
+              <h3 className="text-sm font-bold text-white">{title}</h3>
               <p className="text-[11px] text-emerald-400 font-medium">
-                {cameraActive ? 'Live Camera Active • Point at QR Pass' : 'Scan QR to view full member details'}
+                {cameraActive ? 'Live Camera Active • Point at QR Pass' : subtitle}
               </p>
             </div>
           </div>
@@ -383,7 +391,7 @@ export default function InAppQrScanner({ isOpen, onClose, members = [], onMember
                 type="submit"
                 className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition-colors"
               >
-                View Details
+                {submitLabel}
               </button>
             </div>
           </form>

@@ -57,8 +57,12 @@ const gymSchema = new mongoose.Schema(
     // Platform Subscription (Managed by Super Admin)
     saasPlan: {
       type: String,
-      enum: ['BASE', 'PRO'],
+      enum: ['BASE', 'PRO', 'PRO+'],
       default: 'BASE'
+    },
+    attendanceQrToken: {
+      type: String,
+      default: ''
     },
     validUntil: {
       type: Date,

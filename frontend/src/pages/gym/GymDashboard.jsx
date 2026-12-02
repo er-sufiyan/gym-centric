@@ -23,6 +23,7 @@ import {
   Pencil,
   Download,
   History,
+  CalendarCheck2,
   X
 } from 'lucide-react';
 import SidebarLayout from '../../components/common/SidebarLayout';
@@ -37,6 +38,7 @@ import BroadcastMessageModal from '../../components/common/BroadcastMessageModal
 import ConfirmDeleteModal from '../../components/common/ConfirmDeleteModal';
 import ExpiryRemindersModal from '../../components/common/ExpiryRemindersModal';
 import MemberAvatar from '../../components/common/MemberAvatar';
+import AttendanceSection from '../../components/gym/AttendanceSection';
 import { getCurrentMonthSection } from '../../utils/billingCycle';
 import { buildWhatsAppUrl, getMemberExpiryReminder } from '../../utils/whatsapp';
 import { compressMemberPhoto, formatBytes } from '../../utils/imageCompress';
@@ -50,6 +52,7 @@ import {
   apiRecordMemberPayment,
   apiMarkMemberReminderSent,
   apiGetAuditLogs,
+  apiMemberCheckIn,
   uploadMemberPhoto
 } from '../../services/api';
 
@@ -75,7 +78,7 @@ export default function GymDashboard({
   allowPortalSwitch = true,
   onLogout
 }) {
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'members' | 'plans' | 'payments'
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'members' | 'attendance' | 'plans' | 'payments'
   const [memberStatusFilter, setMemberStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'EXPIRED' | 'LEAST_INTERACT'
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [selectedPassMember, setSelectedPassMember] = useState(null);
@@ -84,6 +87,9 @@ export default function GymDashboard({
   const [receiptToSend, setReceiptToSend] = useState(null);
   const [pendingSaveAction, setPendingSaveAction] = useState(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [scannerMode, setScannerMode] = useState('profile'); // 'profile' | 'attendance'
+  const [attendanceCount, setAttendanceCount] = useState(undefined);
+  const [lastAttendanceScan, setLastAttendanceScan] = useState(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
@@ -104,8 +110,9 @@ export default function GymDashboard({
   const [addMemberError, setAddMemberError] = useState('');
   const [toastMessage, setToastMessage] = useState('');
 
-  const isProPlan = (gymProfile?.saasPlan || 'PRO') === 'PRO';
-  const memberLimit = isProPlan ? 500 : 200;
+  const isProPlusPlan = gymProfile?.saasPlan === 'PRO+';
+  const isProPlan = ['PRO', 'PRO+'].includes(gymProfile?.saasPlan || 'PRO');
+  const memberLimit = isProPlusPlan ? 800 : isProPlan ? 500 : 200;
   const isMemberLimitReached = members.length >= memberLimit;
   const isNearMemberLimit = !isMemberLimitReached && members.length >= Math.floor(memberLimit * 0.9);
 
@@ -167,7 +174,15 @@ export default function GymDashboard({
       photoUrl: ''
     });
     setShiftFilter('ALL');
+    setAttendanceCount(undefined);
+    setLastAttendanceScan(null);
   }, [gymProfile?.id]);
+
+  useEffect(() => {
+    if (!isProPlusPlan && activeTab === 'attendance') {
+      setActiveTab('overview');
+    }
+  }, [isProPlusPlan, activeTab]);
 
   useEffect(() => {
     if (!gymPlans || gymPlans.length === 0) return;
@@ -297,9 +312,65 @@ export default function GymDashboard({
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutGrid },
     { id: 'members', label: 'Members', icon: Users, count: members.length },
+    ...(isProPlusPlan
+      ? [{ id: 'attendance', label: 'Attendance', icon: CalendarCheck2, count: attendanceCount }]
+      : []),
     { id: 'plans', label: 'Gym Plans', icon: Settings2, count: gymPlans.length },
     { id: 'payments', label: 'Fee Ledger', icon: Receipt, count: monthlyPayments.length }
   ];
+
+  const handleAttendanceScan = async (member, qrCode = '') => {
+    if (!member) return;
+
+    if (dbConnected && gymProfile?.id) {
+      try {
+        const res = await apiMemberCheckIn(gymProfile.id, {
+          qrCode,
+          memberId: member.id,
+          rollNo: member.rollNo,
+          source: 'OWNER_SCAN'
+        });
+        const updatedMember = res.member || member;
+        const access = res.access === 'GRANTED' ? 'GRANTED' : 'DENIED';
+        setMembers((prev) => prev.map((m) => (m.id === updatedMember.id ? updatedMember : m)));
+
+        setLastAttendanceScan({
+          member: updatedMember,
+          access,
+          attendanceRecord: res.attendanceRecord || null
+        });
+        showToast(
+          access === 'GRANTED'
+            ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
+            : `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
+        );
+      } catch (err) {
+        showToast(err?.message || 'Failed to mark attendance.');
+      }
+      return;
+    }
+
+    const isGranted = member.status === 'ACTIVE' && Number(member.daysLeft ?? 0) > 0;
+    const updatedMember = isGranted
+      ? {
+          ...member,
+          totalCheckIns: (member.totalCheckIns || 0) + 1
+        }
+      : member;
+    if (isGranted) {
+      setMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
+    }
+    setLastAttendanceScan({
+      member: updatedMember,
+      access: isGranted ? 'GRANTED' : 'DENIED',
+      attendanceRecord: null
+    });
+    showToast(
+      isGranted
+        ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
+        : `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
+    );
+  };
 
   const handleCreatePlan = async (e) => {
     e.preventDefault();
@@ -1354,7 +1425,10 @@ export default function GymDashboard({
               {isProPlan && (
                 <>
                   <button
-                    onClick={() => setIsScannerOpen(true)}
+                    onClick={() => {
+                      setScannerMode('profile');
+                      setIsScannerOpen(true);
+                    }}
                     className="flex items-center gap-1.5 px-3 py-2 bg-[#0b1418] hover:bg-slate-900 border border-slate-800 text-slate-200 font-semibold rounded-xl text-xs transition-colors"
                   >
                     <Camera className="w-4 h-4 text-cyan-400" /> Scan QR
@@ -1597,6 +1671,25 @@ export default function GymDashboard({
               </div>
               {renderMemberRows(visibleDirectoryMembers)}
             </div>
+          )}
+
+          {/* ATTENDANCE TAB (PRO+ FEATURE) */}
+          {activeTab === 'attendance' && isProPlusPlan && (
+            <AttendanceSection
+              gymProfile={gymProfile}
+              members={members}
+              setMembers={setMembers}
+              dbConnected={dbConnected}
+              onOpenDeskScanner={() => {
+                setScannerMode('attendance');
+                setIsScannerOpen(true);
+              }}
+              onSelectMember={setSelectedDetailMember}
+              onRenewMember={openPayForMember}
+              lastDeskScan={lastAttendanceScan}
+              showToast={showToast}
+              onCountChange={setAttendanceCount}
+            />
           )}
 
           {/* GYM PLANS TAB */}
@@ -2309,9 +2402,20 @@ export default function GymDashboard({
           isOpen={isScannerOpen}
           onClose={() => setIsScannerOpen(false)}
           members={members}
-          onMemberFound={(member) => {
+          title={scannerMode === 'attendance' ? 'Scan QR for Attendance' : 'Scan Member QR Pass'}
+          subtitle={
+            scannerMode === 'attendance'
+              ? 'Scan QR pass or enter Roll No. to mark attendance'
+              : 'Scan QR to view full member details'
+          }
+          submitLabel={scannerMode === 'attendance' ? 'Mark Attendance' : 'View Details'}
+          onMemberFound={(member, qrCode) => {
             setIsScannerOpen(false);
-            setSelectedDetailMember(member);
+            if (scannerMode === 'attendance') {
+              handleAttendanceScan(member, qrCode);
+            } else {
+              setSelectedDetailMember(member);
+            }
           }}
         />
       )}

@@ -15,6 +15,13 @@ const PRICING = {
     '3_MONTHS': 8000,
     '6_MONTHS': 15000,
     '1_YEAR': 26000
+  },
+  'PRO+': {
+    '10_DAYS': 0,
+    '1_MONTH': 5000,
+    '3_MONTHS': 12500,
+    '6_MONTHS': 22500,
+    '1_YEAR': 40000
   }
 };
 
@@ -108,31 +115,44 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
             <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-2">
               Select SaaS Plan:
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectPlan('BASE')}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
                   selectedPlan === 'BASE'
                     ? 'border-cyan-500 bg-cyan-500/10 text-cyan-300'
                     : 'border-slate-800 bg-[#060b0e] text-slate-400'
                 }`}
               >
-                BASE PLAN
-                <span className="block text-[10px] font-normal text-slate-500 mt-0.5">Up to 200 Members • Billing</span>
+                BASE
+                <span className="block text-[10px] font-normal text-slate-500 mt-0.5">200 Members • Billing</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleSelectPlan('PRO')}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
                   selectedPlan === 'PRO'
                     ? 'border-cyan-500 bg-cyan-500/10 text-cyan-300'
                     : 'border-slate-800 bg-[#060b0e] text-slate-400'
                 }`}
               >
-                PRO PLAN
-                <span className="block text-[10px] font-normal text-cyan-400/80 mt-0.5">Up to 500 Members • QR &amp; Marketing</span>
+                PRO
+                <span className="block text-[10px] font-normal text-cyan-400/80 mt-0.5">500 Members • QR &amp; Ads</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectPlan('PRO+')}
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
+                  selectedPlan === 'PRO+'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-800 bg-[#060b0e] text-slate-400'
+                }`}
+              >
+                PRO+
+                <span className="block text-[10px] font-normal text-emerald-400/80 mt-0.5">800 Members • Attendance</span>
               </button>
             </div>
           </div>

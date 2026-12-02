@@ -143,6 +143,38 @@ export const apiMemberCheckIn = (gymId, payload) =>
     body: JSON.stringify(payload)
   });
 
+export const apiGetGymAttendance = (gymId, dateKey = '') =>
+  request(`/gyms/${gymId}/attendance${dateKey ? `?date=${encodeURIComponent(dateKey)}` : ''}`);
+
+export const apiRegenerateAttendanceQr = (gymId) =>
+  request(`/gyms/${gymId}/attendance/qr-regenerate`, {
+    method: 'POST'
+  });
+
+export async function apiGetPublicAttendanceGymInfo(gymId, token) {
+  const res = await fetch(
+    `${API_BASE}/public/attendance/gym-info?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}`
+  );
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || 'Invalid attendance QR code');
+  }
+  return data;
+}
+
+export async function apiPublicMobileCheckIn(payload) {
+  const res = await fetch(`${API_BASE}/public/attendance/check-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || 'Attendance check-in failed');
+  }
+  return data;
+}
+
 /**
  * Download a PDF receipt for an existing payment record.
  * Returns a Blob URL that can be used to trigger a download.

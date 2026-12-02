@@ -3,6 +3,7 @@ import SuperAdminDashboard from './pages/superadmin/SuperAdminDashboard';
 import GymDashboard from './pages/gym/GymDashboard';
 import LoginPage from './pages/auth/LoginPage';
 import AdminLoginPage from './pages/auth/AdminLoginPage';
+import MobileAttendancePage from './pages/attendance/MobileAttendancePage';
 import {
   fetchBootstrap,
   apiVerifyAdminToken,
@@ -14,6 +15,12 @@ const isAdminPath = () => {
   if (typeof window === 'undefined') return false;
   const path = window.location.pathname.toLowerCase();
   return path === '/admin' || path.startsWith('/admin/');
+};
+
+const isAttendancePath = () => {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  return path === '/attendance' || path.startsWith('/attendance/');
 };
 
 const readStoredSession = (key) => {
@@ -36,6 +43,7 @@ const readStoredPlatformSettings = () => {
 
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState(isAdminPath);
+  const [isAttendanceRoute, setIsAttendanceRoute] = useState(isAttendancePath);
   const [searchQuery, setSearchQuery] = useState('');
   const [dbConnected, setDbConnected] = useState(false);
 
@@ -68,6 +76,7 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       setIsAdminRoute(isAdminPath());
+      setIsAttendanceRoute(isAttendancePath());
       setSearchQuery('');
     };
     window.addEventListener('popstate', onPopState);
@@ -129,6 +138,7 @@ export default function App() {
 
   // Sync database state on route/session change and verify persisted /admin JWT
   useEffect(() => {
+    if (isAttendanceRoute) return;
     let active = true;
 
     const init = async () => {
@@ -158,11 +168,11 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [isAdminRoute, adminSession?.token, authenticatedOwner?.token, syncFromDatabase]);
+  }, [isAttendanceRoute, isAdminRoute, adminSession?.token, authenticatedOwner?.token, syncFromDatabase]);
 
   // Auto-retry backend connection when offline / waking up (e.g. cold start)
   useEffect(() => {
-    if (dbConnected) return;
+    if (isAttendanceRoute || dbConnected) return;
     const token = isAdminRoute ? adminSession?.token : authenticatedOwner?.token || '';
     if (isAdminRoute && !token) return;
 
@@ -171,7 +181,7 @@ export default function App() {
     }, 10000);
 
     return () => clearInterval(timer);
-  }, [dbConnected, isAdminRoute, adminSession?.token, authenticatedOwner?.token, syncFromDatabase]);
+  }, [isAttendanceRoute, dbConnected, isAdminRoute, adminSession?.token, authenticatedOwner?.token, syncFromDatabase]);
 
   const normalizeDigits = (val = '') => String(val || '').replace(/\D/g, '').slice(-10);
 
@@ -382,6 +392,11 @@ export default function App() {
       // ignore storage errors
     }
   };
+
+  // ROUTE 0: /attendance -> Public Mobile Camera QR Check-In Page (no login needed)
+  if (isAttendanceRoute) {
+    return <MobileAttendancePage />;
+  }
 
   // ROUTE 1: /admin -> Password-Protected Super Admin Portal
   if (isAdminRoute) {

@@ -451,7 +451,8 @@ export default function SuperAdminDashboard({
     const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
     const priceMap = {
       BASE: { '10_DAYS': 0, '1_MONTH': 2000, '3_MONTHS': 5000, '6_MONTHS': 10000, '1_YEAR': 18000 },
-      PRO: { '10_DAYS': 0, '1_MONTH': 3000, '3_MONTHS': 8000, '6_MONTHS': 15000, '1_YEAR': 26000 }
+      PRO: { '10_DAYS': 0, '1_MONTH': 3000, '3_MONTHS': 8000, '6_MONTHS': 15000, '1_YEAR': 26000 },
+      'PRO+': { '10_DAYS': 0, '1_MONTH': 5000, '3_MONTHS': 12500, '6_MONTHS': 22500, '1_YEAR': 40000 }
     };
 
     const days = durationMap[newGymForm.duration] || 30;
@@ -622,7 +623,9 @@ export default function SuperAdminDashboard({
                   <div className="text-right flex-shrink-0">
                     <span
                       className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        gym.saasPlan === 'PRO'
+                        gym.saasPlan === 'PRO+'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : gym.saasPlan === 'PRO'
                           ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
                           : 'bg-slate-800 text-slate-300'
                       }`}
@@ -950,7 +953,9 @@ export default function SuperAdminDashboard({
                         <td className="py-3.5 px-6">
                           <span
                             className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                              gym.saasPlan === 'PRO'
+                              gym.saasPlan === 'PRO+'
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                : gym.saasPlan === 'PRO'
                                 ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
                                 : 'bg-slate-800 text-slate-300'
                             }`}
@@ -1369,6 +1374,7 @@ export default function SuperAdminDashboard({
                   >
                     <option value="BASE">BASE</option>
                     <option value="PRO">PRO</option>
+                    <option value="PRO+">PRO+</option>
                   </select>
                 </div>
                 <div>
