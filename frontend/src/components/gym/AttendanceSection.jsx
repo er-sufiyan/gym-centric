@@ -177,8 +177,9 @@ export default function AttendanceSection({
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'GRANTED' | 'DENIED'
   const [searchText, setSearchText] = useState('');
   const [markingMemberId, setMarkingMemberId] = useState('');
-  const [qrToken, setQrToken] = useState('');
+  const [qrToken, setQrToken] = useState(() => gymProfile?.attendanceQrToken || '');
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [confirmResetQr, setConfirmResetQr] = useState(false);
   const [logs, setLogs] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
@@ -211,6 +212,13 @@ export default function AttendanceSection({
     };
   }, [calendarMonthMeta]);
 
+  useEffect(() => {
+    if (gymProfile?.attendanceQrToken) {
+      setQrToken(gymProfile.attendanceQrToken);
+    }
+    setConfirmResetQr(false);
+  }, [gymProfile?.id, gymProfile?.attendanceQrToken]);
+
   const attendanceUrl = useMemo(() => {
     if (!gymProfile?.id || !qrToken || typeof window === 'undefined') return '';
     return `${window.location.origin}/attendance?gym=${encodeURIComponent(gymProfile.id)}&token=${encodeURIComponent(qrToken)}`;
@@ -222,7 +230,7 @@ export default function AttendanceSection({
       if (!silent) setIsLoading(true);
       try {
         const res = await apiGetGymAttendance(gymProfile.id, selectedDate);
-        setQrToken(res.attendanceQrToken || '');
+        if (res.attendanceQrToken) setQrToken(res.attendanceQrToken);
         if (res.calendarMonth) setCalendarMonthMeta(res.calendarMonth);
         if (Array.isArray(res.hourlyStats)) setHourlyStats(res.hourlyStats);
         if (res.peakHour !== undefined) setPeakHour(res.peakHour || null);
@@ -357,11 +365,19 @@ export default function AttendanceSection({
 
   const handleRegenerateQr = async () => {
     if (!dbConnected || !gymProfile?.id) return;
+    if (!confirmResetQr) {
+      setConfirmResetQr(true);
+      setTimeout(() => setConfirmResetQr(false), 6000);
+      return;
+    }
+    setConfirmResetQr(false);
     setIsRegenerating(true);
     try {
       const res = await apiRegenerateAttendanceQr(gymProfile.id);
-      setQrToken(res.attendanceQrToken || '');
-      showToast?.('New Attendance QR generated. Old printed QR codes are now deactivated.');
+      if (res.attendanceQrToken) {
+        setQrToken(res.attendanceQrToken);
+      }
+      showToast?.('New Entrance QR generated. Replace your printed wall poster with this new QR.');
     } catch (err) {
       showToast?.(err?.message || 'Failed to regenerate QR.');
     } finally {
@@ -562,8 +578,8 @@ export default function AttendanceSection({
                 {gymProfile?.gymName} Check-In QR
               </h3>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Print or display this QR code at your gym entrance. Members scan it using their{' '}
-                <strong className="text-slate-200">phone camera</strong> (no login or app needed) and their exact check-in time is saved automatically.
+                Print and stick this QR code <strong className="text-white">once</strong> at your gym entrance. It stays{' '}
+                <strong className="text-emerald-300">permanent every day &amp; every month</strong> until you manually reset it — members scan with their phone camera and check-in time saves automatically.
               </p>
             </div>
 
@@ -591,11 +607,25 @@ export default function AttendanceSection({
                 type="button"
                 disabled={!dbConnected || isRegenerating}
                 onClick={handleRegenerateQr}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#060b0e] hover:bg-slate-900 border border-slate-800 text-slate-300 hover:text-white font-semibold rounded-xl text-xs transition-colors"
-                title="Generate a fresh QR token and invalidate old printed QRs"
+                className={`inline-flex items-center gap-1.5 px-3 py-2 border font-semibold rounded-xl text-xs transition-colors ${
+                  confirmResetQr
+                    ? 'bg-rose-500/20 border-rose-500/50 text-rose-200 hover:bg-rose-500/30 font-extrabold'
+                    : 'bg-[#060b0e] hover:bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+                }`}
+                title="Only use if you want to deactivate your existing printed wall QR and generate a new one"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRegenerating ? 'animate-spin' : ''}`} /> Reset QR
+                <RefreshCw className={`w-3.5 h-3.5 ${isRegenerating ? 'animate-spin' : ''}`} />
+                {confirmResetQr ? 'Confirm Reset Wall QR?' : 'Reset QR'}
               </button>
+              {confirmResetQr && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetQr(false)}
+                  className="px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-400 hover:text-white text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+              )}
 
               <button
                 type="button"

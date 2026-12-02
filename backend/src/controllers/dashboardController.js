@@ -57,6 +57,7 @@ function serializeGym(g) {
     joinedDate: formatDisplayDate(g.joinedDate || g.createdAt),
     logoInitial: getInitials(g.gymName),
     saasPlan: g.saasPlan,
+    attendanceQrToken: g.attendanceQrToken || '',
     validUntil: formatDisplayDate(g.validUntil),
     daysLeft: calcDaysLeft(g.validUntil),
     status: g.status
@@ -671,15 +672,11 @@ exports.createGymOwner = async (req, res) => {
       address: (address || city || 'India').trim(),
       password,
       saasPlan: resolvedPlan,
+      attendanceQrToken: crypto.randomBytes(12).toString('hex'),
       validUntil,
       status: 'ACTIVE',
       joinedDate: new Date()
     });
-
-    const defaultPlans = await GymPlan.create([
-      { gymId: gym._id, name: '1 Month Standard', price: 1200, durationDays: 30 },
-      { gymId: gym._id, name: '3 Months Value Pack', price: 3200, durationDays: 90 }
-    ]);
 
     const invoiceNo = `INV-${Math.floor(1000 + Math.random() * 9000)}`;
     const saasPay = await SaasPayment.create({
@@ -696,7 +693,7 @@ exports.createGymOwner = async (req, res) => {
     return res.status(201).json({
       success: true,
       gym: serializeGym(gym),
-      plans: defaultPlans.map(serializePlan),
+      plans: [],
       initialPayment: serializeSaasPayment(saasPay)
     });
   } catch (error) {
@@ -1360,10 +1357,26 @@ async function ensureGymAttendanceToken(gym) {
   if (gym.attendanceQrToken && gym.attendanceQrToken.trim()) {
     return gym.attendanceQrToken.trim();
   }
-  const token = crypto.randomBytes(12).toString('hex');
-  gym.attendanceQrToken = token;
-  await gym.save({ validateBeforeSave: false });
-  return token;
+  const generated = crypto.randomBytes(12).toString('hex');
+  // Atomic set-if-empty guarantees concurrent requests never overwrite an already issued entrance QR
+  const updated = await Gym.findOneAndUpdate(
+    {
+      _id: gym._id,
+      $or: [
+        { attendanceQrToken: '' },
+        { attendanceQrToken: null },
+        { attendanceQrToken: { $exists: false } }
+      ]
+    },
+    { $set: { attendanceQrToken: generated } },
+    { new: true }
+  );
+  if (updated?.attendanceQrToken) {
+    gym.attendanceQrToken = updated.attendanceQrToken;
+    return updated.attendanceQrToken.trim();
+  }
+  const fresh = await Gym.findById(gym._id).select('attendanceQrToken');
+  return (fresh?.attendanceQrToken || generated).trim();
 }
 
 async function getGymPlanDurationLookup(gymId) {

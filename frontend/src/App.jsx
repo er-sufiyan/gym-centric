@@ -244,12 +244,9 @@ export default function App() {
       [newGym.id]:
         prev[newGym.id] && prev[newGym.id].length > 0
           ? prev[newGym.id]
-          : initialPlans && initialPlans.length > 0
+          : Array.isArray(initialPlans)
           ? initialPlans
-          : [
-              { id: `${newGym.id}-plan-1`, name: '1 Month Standard', price: 1200, durationDays: 30 },
-              { id: `${newGym.id}-plan-2`, name: '3 Months Value Pack', price: 3200, durationDays: 90 }
-            ]
+          : []
     }));
     setMemberPaymentsByGym((prev) => ({ ...prev, [newGym.id]: prev[newGym.id] || [] }));
     setGymLedgerByGym((prev) => ({ ...prev, [newGym.id]: prev[newGym.id] || [] }));

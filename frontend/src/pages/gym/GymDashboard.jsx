@@ -147,14 +147,14 @@ export default function GymDashboard({
     shift: 'MORNING',
     paymentMode: 'CASH',
     selectedPlanId: gymPlans[0]?.id || '',
-    planName: gymPlans[0]?.name || '1 Month Standard',
+    planName: gymPlans[0]?.name || '',
     planDurationDays: gymPlans[0]?.durationDays || 30,
     planPrice: gymPlans[0]?.price || 1200,
     photoUrl: ''
   });
 
   useEffect(() => {
-    const defaultPlan = gymPlans[0] || { id: '', name: 'Standard', price: 1200, durationDays: 30 };
+    const defaultPlan = gymPlans[0] || { id: '', name: '', price: 1200, durationDays: 30 };
     setPayForm({
       memberId: members[0]?.id || '',
       selectedPlanId: defaultPlan.id,
@@ -1995,7 +1995,15 @@ export default function GymDashboard({
                 </div>
 
                 <div className="space-y-2.5">
-                  {gymPlans.map((p) => {
+                  {gymPlans.length === 0 ? (
+                    <div className="py-10 px-4 text-center rounded-xl bg-[#060b0e] border border-dashed border-slate-800 space-y-1.5">
+                      <p className="text-xs font-bold text-slate-300">No membership plans created yet</p>
+                      <p className="text-[11px] text-slate-500">
+                        Add your own custom plans (e.g. 1 Month, 3 Months, 6 Months, Personal Training) using the form on the right.
+                      </p>
+                    </div>
+                  ) : (
+                    gymPlans.map((p) => {
                     const planMembers = members.filter(
                       (m) => String(m.planName || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
                     );
@@ -2057,7 +2065,8 @@ export default function GymDashboard({
                         </div>
                       </div>
                     );
-                  })}
+                  })
+                  )}
                 </div>
               </div>
 
@@ -2294,30 +2303,41 @@ export default function GymDashboard({
 
               <div>
                 <label className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider block mb-1">
-                  Choose Saved Plan
+                  {gymPlans.length > 0 ? 'Choose Saved Plan' : 'Plan Name'}
                 </label>
-                <select
-                  value={payForm.selectedPlanId}
-                  onChange={(e) => {
-                    const chosen = gymPlans.find((p) => p.id === e.target.value);
-                    if (chosen) {
-                      setPayForm({
-                        ...payForm,
-                        selectedPlanId: chosen.id,
-                        amount: String(chosen.price),
-                        extendDays: chosen.durationDays,
-                        notes: chosen.name
-                      });
-                    }
-                  }}
-                  className="w-full bg-[#060b0e] border border-cyan-500/40 rounded-xl px-3.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-cyan-500"
-                >
-                  {gymPlans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — ₹{p.price.toLocaleString()} ({p.durationDays} Days)
-                    </option>
-                  ))}
-                </select>
+                {gymPlans.length > 0 ? (
+                  <select
+                    value={payForm.selectedPlanId}
+                    onChange={(e) => {
+                      const chosen = gymPlans.find((p) => p.id === e.target.value);
+                      if (chosen) {
+                        setPayForm({
+                          ...payForm,
+                          selectedPlanId: chosen.id,
+                          amount: String(chosen.price),
+                          extendDays: chosen.durationDays,
+                          notes: chosen.name
+                        });
+                      }
+                    }}
+                    className="w-full bg-[#060b0e] border border-cyan-500/40 rounded-xl px-3.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-cyan-500"
+                  >
+                    {gymPlans.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} — ₹{p.price.toLocaleString()} ({p.durationDays} Days)
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 1 Month Standard"
+                    value={payForm.notes}
+                    onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })}
+                    className="w-full bg-[#060b0e] border border-cyan-500/40 rounded-xl px-3.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-cyan-500"
+                  />
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -2509,30 +2529,41 @@ export default function GymDashboard({
 
                 <div>
                   <label className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider block mb-1">
-                    Saved Plan
+                    {gymPlans.length > 0 ? 'Saved Plan' : 'Plan Name'}
                   </label>
-                  <select
-                    value={newMember.selectedPlanId}
-                    onChange={(e) => {
-                      const p = gymPlans.find((x) => x.id === e.target.value);
-                      if (p) {
-                        setNewMember({
-                          ...newMember,
-                          selectedPlanId: p.id,
-                          planName: p.name,
-                          planPrice: p.price,
-                          planDurationDays: p.durationDays
-                        });
-                      }
-                    }}
-                    className="w-full bg-[#060b0e] border border-cyan-500/40 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-semibold"
-                  >
-                    {gymPlans.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} (₹{p.price.toLocaleString()})
-                      </option>
-                    ))}
-                  </select>
+                  {gymPlans.length > 0 ? (
+                    <select
+                      value={newMember.selectedPlanId}
+                      onChange={(e) => {
+                        const p = gymPlans.find((x) => x.id === e.target.value);
+                        if (p) {
+                          setNewMember({
+                            ...newMember,
+                            selectedPlanId: p.id,
+                            planName: p.name,
+                            planPrice: p.price,
+                            planDurationDays: p.durationDays
+                          });
+                        }
+                      }}
+                      className="w-full bg-[#060b0e] border border-cyan-500/40 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      {gymPlans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} (₹{p.price.toLocaleString()})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. 1 Month Gym"
+                      value={newMember.planName}
+                      onChange={(e) => setNewMember({ ...newMember, planName: e.target.value })}
+                      className="w-full bg-[#060b0e] border border-cyan-500/40 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-semibold"
+                    />
+                  )}
                 </div>
               </div>
 
