@@ -77,3 +77,13 @@ export function getMemberExpiryReminder(member, gymName = 'GymCentric') {
     alreadySent: member.lastReminderMilestone === milestone
   };
 }
+
+/**
+ * Build a friendly WhatsApp retention/check-in message for active members who have been absent 5–7+ consecutive days.
+ */
+export function buildAbsentFollowUpUrl(member, gymName = 'GymCentric', daysMissing = 7) {
+  if (!member?.phone) return '';
+  const daysText = daysMissing >= 1 ? `${daysMissing} days` : 'a few days';
+  const text = `Hi ${member.name}, we missed seeing you at ${gymName} for the last ${daysText}. Everything alright? Stay consistent with your fitness goal — looking forward to seeing you in your ${member.shift === 'EVENING' ? 'evening' : 'morning'} session!`;
+  return buildWhatsAppUrl(member.phone, text);
+}

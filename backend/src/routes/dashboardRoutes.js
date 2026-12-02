@@ -19,6 +19,7 @@ const {
   getImageKitAuth,
   recordMemberCheckIn,
   getGymAttendance,
+  downloadMonthlyAttendancePdf,
   regenerateAttendanceQr,
   getPublicAttendanceGymInfo,
   publicMobileCheckIn,
@@ -64,6 +65,7 @@ router.patch('/gyms/:gymId/members/:memberId/reminder', protect, authorizeGymSco
 router.get('/gyms/:gymId/imagekit-auth', protect, authorizeGymScope, requireActiveSubscription, getImageKitAuth);
 router.post('/gyms/:gymId/check-in', protect, authorizeGymScope, requireActiveSubscription, recordMemberCheckIn);
 router.get('/gyms/:gymId/attendance', protect, authorizeGymScope, requireActiveSubscription, getGymAttendance);
+router.get('/gyms/:gymId/attendance/pdf', protect, authorizeGymScope, requireActiveSubscription, downloadMonthlyAttendancePdf);
 router.post('/gyms/:gymId/attendance/qr-regenerate', protect, authorizeGymScope, requireActiveSubscription, regenerateAttendanceQr);
 router.get('/gyms/:gymId/payments/:paymentId/receipt-pdf', protect, authorizeGymScope, requireActiveSubscription, downloadReceiptPdf);
 router.post('/gyms/:gymId/receipt-pdf', protect, authorizeGymScope, requireActiveSubscription, generateReceiptPdfFromBody);

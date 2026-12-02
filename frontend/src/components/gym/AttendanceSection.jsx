@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   QrCode,
@@ -12,17 +12,71 @@ import {
   UserCheck,
   Search,
   Smartphone,
-  ShieldAlert
+  ShieldAlert,
+  AlertTriangle,
+  Flame,
+  MessageCircle,
+  Volume2,
+  VolumeX,
+  Maximize2,
+  Minimize2,
+  BarChart3
 } from 'lucide-react';
 import MemberAvatar from '../common/MemberAvatar';
+import MonthlyResetBanner from '../common/MonthlyResetBanner';
+import { getCalendarMonthWindow } from '../../utils/billingCycle';
+import { buildAbsentFollowUpUrl } from '../../utils/whatsapp';
 import {
   apiGetGymAttendance,
   apiRegenerateAttendanceQr,
-  apiMemberCheckIn
+  apiMemberCheckIn,
+  downloadMonthlyAttendancePdf
 } from '../../services/api';
 
 function getTodayDateKey() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function playAttendanceChime(kind = 'GRANTED') {
+  if (typeof window === 'undefined') return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const tones =
+      kind === 'DENIED'
+        ? [
+            { freq: 240, start: 0, dur: 0.16, type: 'sawtooth' },
+            { freq: 180, start: 0.17, dur: 0.22, type: 'sawtooth' }
+          ]
+        : kind === 'WARN'
+        ? [
+            { freq: 587.33, start: 0, dur: 0.11, type: 'triangle' },
+            { freq: 493.88, start: 0.13, dur: 0.18, type: 'triangle' }
+          ]
+        : [
+            { freq: 587.33, start: 0, dur: 0.11, type: 'sine' },
+            { freq: 880, start: 0.12, dur: 0.2, type: 'sine' }
+          ];
+
+    tones.forEach(({ freq, start, dur, type }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 700);
+  } catch {
+    // Audio playback may be blocked until first user gesture
+  }
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -112,12 +166,17 @@ export default function AttendanceSection({
   onSelectMember,
   onRenewMember,
   lastDeskScan,
+  clearedMemberSignal,
   showToast,
-  onCountChange
+  onCountChange,
+  onTodayAttendanceSync
 }) {
   const [selectedDate, setSelectedDate] = useState(getTodayDateKey);
+  const [viewMode, setViewMode] = useState('logs'); // 'logs' | 'monthly' | 'absent'
   const [shiftFilter, setShiftFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'GRANTED' | 'DENIED'
   const [searchText, setSearchText] = useState('');
+  const [markingMemberId, setMarkingMemberId] = useState('');
   const [qrToken, setQrToken] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [logs, setLogs] = useState([]);
@@ -126,7 +185,31 @@ export default function AttendanceSection({
   const [copiedLink, setCopiedLink] = useState(false);
   const [manualRoll, setManualRoll] = useState('');
   const [isMarkingManual, setIsMarkingManual] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [calendarMonthMeta, setCalendarMonthMeta] = useState(null);
+  const [hourlyStats, setHourlyStats] = useState([]);
+  const [peakHour, setPeakHour] = useState(null);
+  const [isKioskOpen, setIsKioskOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [kioskClock, setKioskClock] = useState(() =>
+    new Date().toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    })
+  );
+  const prevLatestLogIdRef = useRef('');
   const [loadError, setLoadError] = useState('');
+
+  const calendarMonthInfo = useMemo(() => {
+    const localWindow = getCalendarMonthWindow();
+    return {
+      ...localWindow,
+      ...(calendarMonthMeta || {})
+    };
+  }, [calendarMonthMeta]);
 
   const attendanceUrl = useMemo(() => {
     if (!gymProfile?.id || !qrToken || typeof window === 'undefined') return '';
@@ -140,9 +223,36 @@ export default function AttendanceSection({
       try {
         const res = await apiGetGymAttendance(gymProfile.id, selectedDate);
         setQrToken(res.attendanceQrToken || '');
+        if (res.calendarMonth) setCalendarMonthMeta(res.calendarMonth);
+        if (Array.isArray(res.hourlyStats)) setHourlyStats(res.hourlyStats);
+        if (res.peakHour !== undefined) setPeakHour(res.peakHour || null);
         const list = Array.isArray(res.logs) ? res.logs : [];
+        if (
+          silent &&
+          isKioskOpen &&
+          soundEnabled &&
+          list.length > 0 &&
+          prevLatestLogIdRef.current &&
+          list[0].id !== prevLatestLogIdRef.current
+        ) {
+          const newest = list[0];
+          playAttendanceChime(
+            newest.status === 'DENIED' ? 'DENIED' : newest.shiftMismatch ? 'WARN' : 'GRANTED'
+          );
+        }
+        if (list.length > 0) {
+          prevLatestLogIdRef.current = list[0].id;
+        }
         setLogs(list);
-        onCountChange?.(list.filter((l) => l.status === 'GRANTED').length);
+        const grantedList = list.filter((l) => l.status === 'GRANTED');
+        if (typeof res.todayGrantedCount === 'number') {
+          onCountChange?.(res.todayGrantedCount);
+        } else if (selectedDate === getTodayDateKey()) {
+          onCountChange?.(grantedList.length);
+        }
+        if (selectedDate === getTodayDateKey()) {
+          onTodayAttendanceSync?.(grantedList);
+        }
         setLoadError('');
       } catch (err) {
         if (!silent) setLoadError(err?.message || 'Failed to load attendance data.');
@@ -150,29 +260,66 @@ export default function AttendanceSection({
         if (!silent) setIsLoading(false);
       }
     },
-    [dbConnected, gymProfile?.id, selectedDate, onCountChange]
+    [dbConnected, gymProfile?.id, selectedDate, isKioskOpen, soundEnabled, onCountChange, onTodayAttendanceSync]
   );
 
   useEffect(() => {
     fetchAttendanceData();
   }, [fetchAttendanceData]);
 
-  // Auto-refresh every 15 seconds while viewing Attendance tab so phone QR scans appear live
+  // Auto-refresh every 5s in Reception Desk Kiosk Mode, 15s otherwise
   useEffect(() => {
     if (!dbConnected || !gymProfile?.id) return undefined;
-    const timer = setInterval(() => {
-      fetchAttendanceData({ silent: true });
-    }, 15000);
+    const timer = setInterval(
+      () => {
+        fetchAttendanceData({ silent: true });
+      },
+      isKioskOpen ? 5000 : 15000
+    );
     return () => clearInterval(timer);
-  }, [dbConnected, gymProfile?.id, fetchAttendanceData]);
+  }, [dbConnected, gymProfile?.id, isKioskOpen, fetchAttendanceData]);
+
+  useEffect(() => {
+    if (!isKioskOpen) return undefined;
+    const clockTimer = setInterval(() => {
+      setKioskClock(
+        new Date().toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: true
+        })
+      );
+    }, 1000);
+    return () => clearInterval(clockTimer);
+  }, [isKioskOpen]);
 
   // Merge desk scan updates immediately into the visible list
   useEffect(() => {
     if (!lastDeskScan?.attendanceRecord) return;
     const rec = lastDeskScan.attendanceRecord;
+    if (soundEnabled && !lastDeskScan.alreadyMarked) {
+      playAttendanceChime(
+        rec.status === 'DENIED' ? 'DENIED' : rec.shiftMismatch ? 'WARN' : 'GRANTED'
+      );
+    }
     if (selectedDate !== 'ALL' && rec.dateKey !== selectedDate) return;
+    prevLatestLogIdRef.current = rec.id;
     setLogs((prev) => (prev.some((item) => item.id === rec.id) ? prev : [rec, ...prev]));
-  }, [lastDeskScan, selectedDate]);
+  }, [lastDeskScan, selectedDate, soundEnabled]);
+
+  // Clear old attendance logs immediately when a member renews or buys a new plan
+  useEffect(() => {
+    if (!clearedMemberSignal?.memberId) return;
+    const clearedId = String(clearedMemberSignal.memberId);
+    const todayKey = getTodayDateKey();
+    setLogs((prev) => {
+      const next = prev.filter((item) => String(item.memberId) !== clearedId);
+      onCountChange?.(next.filter((l) => l.status === 'GRANTED' && l.dateKey === todayKey).length);
+      return next;
+    });
+  }, [clearedMemberSignal, onCountChange]);
 
   useEffect(() => {
     let active = true;
@@ -222,6 +369,40 @@ export default function AttendanceSection({
     }
   };
 
+  const applyAttendanceCheckInResult = (res, fallbackLabel = '') => {
+    if (res.member) {
+      setMembers?.((prev) => prev.map((m) => (m.id === res.member.id ? res.member : m)));
+    }
+    if (
+      res.attendanceRecord &&
+      (selectedDate === 'ALL' || res.attendanceRecord.dateKey === selectedDate)
+    ) {
+      setLogs((prev) =>
+        prev.some((item) => item.id === res.attendanceRecord.id)
+          ? prev
+          : [res.attendanceRecord, ...prev]
+      );
+    }
+    if (res.access === 'GRANTED' && !res.alreadyMarked) {
+      onCountChange?.((prev) => (typeof prev === 'number' ? prev + 1 : 1));
+    }
+    if (soundEnabled && !res.alreadyMarked) {
+      playAttendanceChime(
+        res.access === 'DENIED' ? 'DENIED' : res.shiftMismatch ? 'WARN' : 'GRANTED'
+      );
+    }
+    const label = res.member ? `${res.member.name} (#${res.member.rollNo})` : fallbackLabel;
+    showToast?.(
+      res.alreadyMarked
+        ? `${label} already checked in at ${res.attendanceRecord?.timeLabel || 'recently'}.`
+        : res.access === 'DENIED'
+        ? `Access denied for ${label}: ${res.reason}.`
+        : res.shiftMismatch && res.shiftWarning
+        ? `Check-in saved for ${label} • Note: ${res.shiftWarning}`
+        : `Attendance saved for ${label} at ${res.attendanceRecord?.timeLabel}.`
+    );
+  };
+
   const handleManualMark = async (e) => {
     e.preventDefault();
     const cleaned = manualRoll.trim().replace(/^#/, '');
@@ -232,18 +413,8 @@ export default function AttendanceSection({
         rollNo: cleaned,
         source: 'MANUAL'
       });
-      if (res.member) {
-        setMembers?.((prev) => prev.map((m) => (m.id === res.member.id ? res.member : m)));
-      }
-      if (res.attendanceRecord && (selectedDate === 'ALL' || res.attendanceRecord.dateKey === selectedDate)) {
-        setLogs((prev) => [res.attendanceRecord, ...prev]);
-      }
+      applyAttendanceCheckInResult(res, `#${cleaned}`);
       setManualRoll('');
-      showToast?.(
-        res.access === 'GRANTED'
-          ? `Attendance saved for ${res.member?.name} (#${res.member?.rollNo}) at ${res.attendanceRecord?.timeLabel}.`
-          : `Access denied for #${cleaned}: ${res.reason}.`
-      );
     } catch (err) {
       showToast?.(err?.message || `No member found for Roll No. #${cleaned}`);
     } finally {
@@ -251,20 +422,111 @@ export default function AttendanceSection({
     }
   };
 
+  const handleQuickMarkAbsentMember = async (member) => {
+    if (!member?.id || !gymProfile?.id || !dbConnected) return;
+    setMarkingMemberId(member.id);
+    try {
+      const res = await apiMemberCheckIn(gymProfile.id, {
+        memberId: member.id,
+        rollNo: member.rollNo,
+        source: 'MANUAL'
+      });
+      applyAttendanceCheckInResult(res, `${member.name} (#${member.rollNo})`);
+    } catch (err) {
+      showToast?.(err?.message || `Failed to mark attendance for ${member.name}.`);
+    } finally {
+      setMarkingMemberId('');
+    }
+  };
+
+  const handleDownloadMonthlyPdf = async () => {
+    if (!dbConnected || !gymProfile?.id) {
+      showToast?.('Connect to backend database to export Monthly Attendance PDF.');
+      return;
+    }
+    setIsDownloadingPdf(true);
+    try {
+      const { blobUrl, fileName } = await downloadMonthlyAttendancePdf(gymProfile.id);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+      showToast?.(`${calendarMonthInfo.monthLabel} Attendance PDF downloaded for offline records.`);
+    } catch (err) {
+      showToast?.(err?.message || 'Failed to download monthly attendance PDF.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   const filteredLogs = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return logs.filter((log) => {
       const matchesShift = shiftFilter === 'ALL' || log.shift === shiftFilter;
+      const matchesStatus = statusFilter === 'ALL' || log.status === statusFilter;
       const matchesQuery =
         !q ||
         String(log.memberName || '').toLowerCase().includes(q) ||
         String(log.rollNo || '').toLowerCase().includes(q);
+      return matchesShift && matchesStatus && matchesQuery;
+    });
+  }, [logs, shiftFilter, statusFilter, searchText]);
+
+  const filteredMonthlyMembers = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return members.filter((m) => {
+      const matchesShift = shiftFilter === 'ALL' || m.shift === shiftFilter;
+      const matchesQuery =
+        !q ||
+        String(m.name || '').toLowerCase().includes(q) ||
+        String(m.rollNo || '').toLowerCase().includes(q);
       return matchesShift && matchesQuery;
     });
-  }, [logs, shiftFilter, searchText]);
+  }, [members, shiftFilter, searchText]);
+
+  const activeNotMarkedMembers = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return members
+      .filter((m) => {
+        const isActive = m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0;
+        if (!isActive || m.todayCheckedIn) return false;
+        const matchesShift = shiftFilter === 'ALL' || m.shift === shiftFilter;
+        const matchesQuery =
+          !q ||
+          String(m.name || '').toLowerCase().includes(q) ||
+          String(m.rollNo || '').toLowerCase().includes(q);
+        return matchesShift && matchesQuery;
+      })
+      .sort(
+        (a, b) =>
+          (b.daysSinceLastAttendance ?? b.attendanceSummary?.daysSinceLastAttendance ?? 0) -
+          (a.daysSinceLastAttendance ?? a.attendanceSummary?.daysSinceLastAttendance ?? 0)
+      );
+  }, [members, shiftFilter, searchText]);
+
+  const maxHourlyCount = useMemo(
+    () => Math.max(1, ...(hourlyStats || []).map((s) => Number(s.count) || 0)),
+    [hourlyStats]
+  );
+
+  const totalNotMarkedActiveCount = useMemo(
+    () => members.filter((m) => m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0 && !m.todayCheckedIn).length,
+    [members]
+  );
 
   const grantedCount = useMemo(() => logs.filter((l) => l.status === 'GRANTED').length, [logs]);
   const deniedCount = useMemo(() => logs.filter((l) => l.status === 'DENIED').length, [logs]);
+  const morningCount = useMemo(
+    () => logs.filter((l) => l.status === 'GRANTED' && l.shift === 'MORNING').length,
+    [logs]
+  );
+  const eveningCount = useMemo(
+    () => logs.filter((l) => l.status === 'GRANTED' && l.shift === 'EVENING').length,
+    [logs]
+  );
 
   const findMemberObj = (log) =>
     members.find((m) => m.id === log.memberId || m.rollNo === log.rollNo) || {
@@ -334,24 +596,60 @@ export default function AttendanceSection({
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRegenerating ? 'animate-spin' : ''}`} /> Reset QR
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDate(getTodayDateKey());
+                  setIsKioskOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-bold rounded-xl text-xs transition-colors"
+                title="Launch full-screen reception desk kiosk with audio chime"
+              >
+                <Maximize2 className="w-3.5 h-3.5" /> Kiosk Mode
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className={`p-2 rounded-xl border text-xs transition-colors ${
+                  soundEnabled
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-[#060b0e] border-slate-800 text-slate-500'
+                }`}
+                title={soundEnabled ? 'Check-in Audio Chime On' : 'Check-in Audio Chime Muted'}
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
             </div>
           </div>
         </div>
 
         {/* Right: Quick Desk Check-In + Summary */}
         <div className="lg:col-span-5 glass-card rounded-2xl p-6 flex flex-col justify-between gap-4">
-          <div className="grid grid-cols-3 gap-2.5 text-center">
-            <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800">
               <p className="text-[10px] font-bold text-slate-400 uppercase">Present</p>
-              <p className="text-xl font-black text-emerald-400 mt-0.5">{grantedCount}</p>
+              <p className="text-lg font-black text-emerald-400 mt-0.5">{grantedCount}</p>
             </div>
-            <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800">
+            <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800">
+              <p className="text-[10px] font-bold text-slate-400 uppercase">AM / PM</p>
+              <p className="text-lg font-black text-cyan-300 mt-0.5">
+                {morningCount} / {eveningCount}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewMode('absent')}
+              className="p-2.5 rounded-xl bg-[#060b0e] hover:border-amber-500/40 border border-slate-800 transition-colors"
+              title="View active members not marked today"
+            >
+              <p className="text-[10px] font-bold text-slate-400 uppercase">Not Marked</p>
+              <p className="text-lg font-black text-amber-300 mt-0.5">{totalNotMarkedActiveCount}</p>
+            </button>
+            <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800">
               <p className="text-[10px] font-bold text-slate-400 uppercase">Denied</p>
-              <p className="text-xl font-black text-rose-400 mt-0.5">{deniedCount}</p>
-            </div>
-            <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800">
-              <p className="text-[10px] font-bold text-slate-400 uppercase">Total Scans</p>
-              <p className="text-xl font-black text-cyan-300 mt-0.5">{logs.length}</p>
+              <p className="text-lg font-black text-rose-400 mt-0.5">{deniedCount}</p>
             </div>
           </div>
 
@@ -407,6 +705,12 @@ export default function AttendanceSection({
                 {lastDeskScan.member.shift} • {lastDeskScan.member.planName} •{' '}
                 {lastDeskScan.member.daysLeft > 0 ? `${lastDeskScan.member.daysLeft}d left` : 'Expired'}
               </p>
+              {lastDeskScan.attendanceRecord?.shiftMismatch && lastDeskScan.attendanceRecord?.shiftWarning && (
+                <p className="text-[11px] text-amber-300 font-semibold mt-0.5 inline-flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3 text-amber-400" />
+                  {lastDeskScan.attendanceRecord.shiftWarning}
+                </p>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -437,16 +741,143 @@ export default function AttendanceSection({
         </div>
       )}
 
+      {/* Peak Hour Heatmap / Rush Chart (Monthly Calendar Distribution) */}
+      {hourlyStats.length > 0 && (
+        <div className="glass-card rounded-2xl p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-cyan-500/15 text-cyan-300 flex items-center justify-center flex-shrink-0">
+                <BarChart3 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs font-extrabold text-white uppercase tracking-wider">
+                  Peak Hour Rush Heatmap ({calendarMonthInfo.monthStartLabel} – {calendarMonthInfo.monthEndLabel})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Hourly gym traffic density (5 AM – 10 PM IST) to help plan trainer &amp; equipment capacity.
+                </p>
+              </div>
+            </div>
+            {peakHour ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-extrabold self-start sm:self-center">
+                Peak Rush: {peakHour.label} ({peakHour.count} check-ins)
+              </span>
+            ) : (
+              <span className="text-[11px] text-slate-500">No check-ins recorded this month yet</span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-6 sm:grid-cols-9 gap-1.5 items-end pt-1">
+            {hourlyStats.map((slot) => {
+              const ratio = slot.count > 0 ? slot.count / maxHourlyCount : 0;
+              const isPeak = peakHour && peakHour.hour === slot.hour;
+              const barColor =
+                slot.count === 0
+                  ? 'bg-slate-800/70'
+                  : isPeak
+                  ? 'bg-emerald-400 shadow-sm shadow-emerald-400/40'
+                  : ratio >= 0.65
+                  ? 'bg-cyan-400'
+                  : ratio >= 0.35
+                  ? 'bg-cyan-500/70'
+                  : 'bg-emerald-500/50';
+              const heightPx = slot.count === 0 ? 6 : Math.max(10, Math.round(ratio * 46));
+              const shortHour = slot.hour < 12 ? `${slot.hour}a` : slot.hour === 12 ? '12p' : `${slot.hour - 12}p`;
+
+              return (
+                <div
+                  key={slot.hour}
+                  title={`${slot.label}: ${slot.count} check-ins (AM: ${slot.morningCount}, PM: ${slot.eveningCount})`}
+                  className="flex flex-col items-center gap-1 p-1.5 rounded-lg bg-[#060b0e] border border-slate-800/80"
+                >
+                  <span className="text-[9px] font-bold text-slate-400">{slot.count}</span>
+                  <div className="w-full h-12 flex items-end justify-center">
+                    <div
+                      className={`w-full rounded-t ${barColor} transition-all`}
+                      style={{ height: `${heightPx}px` }}
+                    />
+                  </div>
+                  <span className={`text-[9px] font-bold ${isPeak ? 'text-emerald-300' : 'text-slate-500'}`}>
+                    {shortHour}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Pre-Month-End Reminder Banner to Save Attendance PDF Offline */}
+      <MonthlyResetBanner
+        variant="attendance"
+        monthLabel={calendarMonthInfo.monthLabel}
+        onDownloadPdf={handleDownloadMonthlyPdf}
+        isDownloading={isDownloadingPdf}
+      />
+
       {/* Saved Attendance Register Table */}
       <div className="glass-card rounded-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
-              Saved Check-In Time Log
-            </p>
-            <h3 className="text-sm font-bold text-white mt-0.5">
-              Attendance Register ({filteredLogs.length})
-            </h3>
+        <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <div>
+              <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
+                {viewMode === 'logs'
+                  ? `Owner Month: ${calendarMonthInfo.monthStartLabel} – ${calendarMonthInfo.monthEndLabel}`
+                  : viewMode === 'absent'
+                  ? 'Active Members Pending Today'
+                  : 'Member Plan-Cycle Attendance History'}
+              </p>
+              <h3 className="text-sm font-bold text-white mt-0.5">
+                {viewMode === 'logs'
+                  ? `Attendance Register (${filteredLogs.length})`
+                  : viewMode === 'absent'
+                  ? `Not Marked Today (${activeNotMarkedMembers.length})`
+                  : `Plan Attendance Summary (${filteredMonthlyMembers.length})`}
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                {viewMode === 'logs'
+                  ? `Calendar month resets on ${calendarMonthInfo.nextMonthStartLabel}. Download PDF for offline records (member plan cycles stay separate).`
+                  : viewMode === 'absent'
+                  ? 'Active members who have not scanned QR or checked in today. Click Mark Present to record arrival.'
+                  : 'Tracks each member based on their selected plan start & duration, unaffected by calendar month resets.'}
+              </p>
+            </div>
+
+            <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs self-start flex-wrap">
+              <button
+                type="button"
+                onClick={() => setViewMode('logs')}
+                className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors ${
+                  viewMode === 'logs'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                Daily Log
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('absent')}
+                className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors ${
+                  viewMode === 'absent'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                Not Marked ({totalNotMarkedActiveCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('monthly')}
+                className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors ${
+                  viewMode === 'monthly'
+                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                Plan Summary
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -461,26 +892,41 @@ export default function AttendanceSection({
               />
             </div>
 
-            <div className="flex items-center gap-1.5 bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-1 text-xs">
-              <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-              <input
-                type="date"
-                value={selectedDate === 'ALL' ? '' : selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value || getTodayDateKey())}
-                className="bg-transparent text-xs text-white focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setSelectedDate(selectedDate === 'ALL' ? getTodayDateKey() : 'ALL')}
-                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                  selectedDate === 'ALL'
-                    ? 'bg-cyan-500/20 text-cyan-300'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {selectedDate === 'ALL' ? 'All Dates' : 'Show All'}
-              </button>
-            </div>
+            {viewMode === 'logs' && (
+              <div className="flex items-center gap-1.5 bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-1 text-xs">
+                <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                <input
+                  type="date"
+                  min={calendarMonthInfo.monthStartKey}
+                  max={calendarMonthInfo.monthEndKey}
+                  value={selectedDate === 'ALL' ? '' : selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value || getTodayDateKey())}
+                  className="bg-transparent text-xs text-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(selectedDate === 'ALL' ? getTodayDateKey() : 'ALL')}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                    selectedDate === 'ALL'
+                      ? 'bg-cyan-500/20 text-cyan-300'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {selectedDate === 'ALL' ? 'Full Month' : 'This Month'}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleDownloadMonthlyPdf}
+              disabled={isDownloadingPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-bold text-[11px] transition-colors disabled:opacity-60"
+              title={`Download ${calendarMonthInfo.monthLabel} Attendance History PDF`}
+            >
+              <Download className={`w-3.5 h-3.5 ${isDownloadingPdf ? 'animate-bounce' : ''}`} />
+              <span>{isDownloadingPdf ? 'PDF...' : 'Month PDF'}</span>
+            </button>
 
             <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs">
               {['ALL', 'MORNING', 'EVENING'].map((sh) => (
@@ -499,6 +945,27 @@ export default function AttendanceSection({
               ))}
             </div>
 
+            {viewMode === 'logs' && (
+              <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs">
+                {['ALL', 'GRANTED', 'DENIED'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-2 py-1 rounded-lg font-bold text-[10px] transition-colors ${
+                      statusFilter === st
+                        ? st === 'DENIED'
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'text-slate-400 hover:text-white border border-transparent'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => fetchAttendanceData()}
@@ -511,7 +978,234 @@ export default function AttendanceSection({
           </div>
         </div>
 
-        {filteredLogs.length === 0 ? (
+        {viewMode === 'absent' ? (
+          activeNotMarkedMembers.length === 0 ? (
+            <div className="text-center py-12 px-4 text-xs text-emerald-400 font-semibold">
+              All filtered active members have checked in today!
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
+                  <tr>
+                    <th className="py-3 px-6">Member</th>
+                    <th className="py-3 px-6">Shift</th>
+                    <th className="py-3 px-6">Plan &amp; Validity</th>
+                    <th className="py-3 px-6">Last Check-In</th>
+                    <th className="py-3 px-6 text-right">Quick Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {activeNotMarkedMembers.map((m) => {
+                    const daysMissing = m.daysSinceLastAttendance ?? m.attendanceSummary?.daysSinceLastAttendance ?? 0;
+                    const isSevenPlus = daysMissing >= 7;
+                    const waCheckInUrl = buildAbsentFollowUpUrl(
+                      m,
+                      gymProfile?.gymName || 'GymCentric',
+                      daysMissing
+                    );
+                    return (
+                      <tr
+                        key={m.id}
+                        onClick={() => onSelectMember?.(m)}
+                        className="hover:bg-amber-500/[0.04] transition-colors cursor-pointer"
+                      >
+                        <td className="py-3.5 px-6">
+                          <div className="flex items-center gap-3">
+                            <MemberAvatar member={m} className="w-9 h-9 rounded-xl border border-slate-700" />
+                            <div>
+                              <p className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                                <span>{m.name}</span>
+                                <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">
+                                  #{m.rollNo}
+                                </span>
+                                {isSevenPlus && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/35 text-rose-300 font-extrabold">
+                                    <AlertTriangle className="w-2.5 h-2.5" /> {daysMissing}d Absent
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[11px] text-slate-500">{m.phone}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-6">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 bg-[#060b0e] px-2.5 py-1 rounded-lg border border-slate-800">
+                            <Clock className="w-3 h-3 text-cyan-400" />
+                            {m.shift}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-6">
+                          <p className="font-semibold text-white">{m.planName}</p>
+                          <p className="text-[10px] text-slate-400">{m.daysLeft}d left • Valid until {m.expiryDate}</p>
+                        </td>
+                        <td className="py-3.5 px-6 text-slate-400">
+                          <p className="font-semibold text-slate-300">
+                            {m.attendanceSummary?.lastCheckInDate || m.lastInteractionDate || m.admittedDate || '--'}
+                          </p>
+                          {m.attendanceSummary && (
+                            <p className={`text-[10px] ${isSevenPlus ? 'text-rose-300 font-bold' : 'text-cyan-300'}`}>
+                              {m.attendanceSummary.daysAttendedInMonth}/{m.attendanceSummary.cycleDays}d this month
+                              {daysMissing > 0 ? ` • ${daysMissing}d gap` : ''}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-6 text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            {isSevenPlus && waCheckInUrl && (
+                              <a
+                                href={waCheckInUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 font-bold text-[11px]"
+                                title={`Send friendly WhatsApp check-in (${daysMissing} days missing)`}
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" /> Check-In
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!dbConnected || markingMemberId === m.id}
+                              onClick={() => handleQuickMarkAbsentMember(m)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#060b0e] font-extrabold text-[11px]"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              {markingMemberId === m.id ? 'Saving...' : 'Mark Present'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : viewMode === 'monthly' ? (
+          filteredMonthlyMembers.length === 0 ? (
+            <div className="text-center py-12 px-4 text-xs text-slate-500">
+              No members match this filter.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
+                  <tr>
+                    <th className="py-3 px-6">Member</th>
+                    <th className="py-3 px-6">Plan &amp; Admitted On</th>
+                    <th className="py-3 px-6">Plan Month Cycle (30d)</th>
+                    <th className="py-3 px-6">Days Attended</th>
+                    <th className="py-3 px-6 text-right">Today</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {filteredMonthlyMembers.map((m) => {
+                    const summary = m.attendanceSummary;
+                    const daysCame = summary?.daysAttendedInMonth || 0;
+                    const cycleDays = summary?.cycleDays || 30;
+                    const pct = Math.min(100, Math.round((daysCame / Math.max(1, cycleDays)) * 100));
+                    return (
+                      <tr
+                        key={m.id}
+                        onClick={() => onSelectMember?.(m)}
+                        className="hover:bg-cyan-500/[0.04] transition-colors cursor-pointer"
+                        title="Click to see full day-by-day 1-month attendance history"
+                      >
+                        <td className="py-3.5 px-6">
+                          <div className="flex items-center gap-3">
+                            <MemberAvatar member={m} className="w-9 h-9 rounded-xl border border-slate-700" />
+                            <div>
+                              <p className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                                <span>{m.name}</span>
+                                <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">
+                                  #{m.rollNo}
+                                </span>
+                                {(summary?.currentStreak || 0) >= 2 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold">
+                                    <Flame className="w-2.5 h-2.5" /> {summary.currentStreak}d
+                                  </span>
+                                )}
+                                {m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0 && (summary?.daysSinceLastAttendance ?? 0) >= 7 && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold">
+                                    {summary.daysSinceLastAttendance}d gap
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[11px] text-slate-500">{m.shift}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-6">
+                          <p className="font-semibold text-white">{m.planName}</p>
+                          <p className="text-[10px] text-slate-400">Admitted: {m.admittedDate}</p>
+                        </td>
+                        <td className="py-3.5 px-6">
+                          {summary ? (
+                            <div className="space-y-1">
+                              <p className="font-semibold text-cyan-300">
+                                {summary.cycleStartDate} → {summary.cycleEndDate}
+                              </p>
+                              <p className="text-[10px] text-slate-500">
+                                {summary.totalPlanMonths > 1
+                                  ? `Month ${summary.currentMonthIndex} of ${summary.totalPlanMonths} (${summary.cycleDays}d)`
+                                  : `${summary.cycleDays}-day plan cycle`}
+                              </p>
+                              {Array.isArray(summary.months) && summary.months.length > 1 && (
+                                <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                                  {summary.months.map((mo) => (
+                                    <span
+                                      key={mo.monthIndex}
+                                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                        mo.status === 'CURRENT'
+                                          ? 'bg-emerald-500/20 text-emerald-300'
+                                          : mo.status === 'COMPLETED'
+                                          ? 'bg-cyan-500/15 text-cyan-300'
+                                          : 'bg-slate-800 text-slate-500'
+                                      }`}
+                                    >
+                                      M{mo.monthIndex}: {mo.status === 'UPCOMING' ? 'Soon' : `${mo.daysCame}/${mo.daysInMonth}d`}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-500">-</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-6 min-w-[160px]">
+                          <div className="flex items-center justify-between text-[11px] font-extrabold text-emerald-300 mb-1">
+                            <span>
+                              {daysCame} / {cycleDays} Days
+                            </span>
+                            <span className="text-[10px] text-slate-400">{pct}%</span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-400 rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-6 text-right">
+                          {m.todayCheckedIn ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300">
+                              Present • {m.todayCheckInTime}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400">
+                              Not Marked
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : filteredLogs.length === 0 ? (
           <div className="text-center py-12 px-4 text-xs text-slate-500">
             {isLoading
               ? 'Loading attendance records...'
@@ -548,7 +1242,12 @@ export default function AttendanceSection({
                                 #{log.rollNo}
                               </span>
                             </p>
-                            <p className="text-[11px] text-slate-500">{log.planName || '-'}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {log.planName || '-'}
+                              {memberObj?.attendanceSummary
+                                ? ` • ${memberObj.attendanceSummary.daysAttendedInMonth}/${memberObj.attendanceSummary.cycleDays}d this plan month`
+                                : ''}
+                            </p>
                           </div>
                         </div>
                       </td>
@@ -581,6 +1280,11 @@ export default function AttendanceSection({
                         >
                           {log.status}
                         </span>
+                        {log.shiftMismatch && (
+                          <p className="text-[10px] text-amber-300 font-semibold mt-0.5 inline-flex items-center justify-end gap-1">
+                            <AlertTriangle className="w-3 h-3" /> Wrong shift slot
+                          </p>
+                        )}
                         {log.reason && <p className="text-[10px] text-slate-500 mt-0.5">{log.reason}</p>}
                       </td>
                     </tr>
@@ -591,6 +1295,172 @@ export default function AttendanceSection({
           </div>
         )}
       </div>
+
+      {/* Reception Desk Kiosk Mode Overlay */}
+      {isKioskOpen && (
+        <div className="fixed inset-0 z-50 bg-[#060b0e] text-slate-100 flex flex-col p-4 sm:p-6 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center">
+                <QrCode className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-400">
+                  Reception Desk Kiosk Mode • Auto-Sync Every 5s
+                </p>
+                <h2 className="text-lg font-extrabold text-white">{gymProfile?.gymName} Check-In</h2>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <span className="px-3 py-1.5 rounded-xl bg-[#0b1418] border border-slate-800 font-mono text-xs font-bold text-cyan-300">
+                {kioskClock} IST
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs font-extrabold text-emerald-300">
+                Present Today: {grantedCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className={`p-2 rounded-xl border text-xs ${
+                  soundEnabled
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                    : 'bg-[#0b1418] border-slate-800 text-slate-400'
+                }`}
+                title={soundEnabled ? 'Mute Audio Chime' : 'Enable Audio Chime'}
+              >
+                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsKioskOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs"
+              >
+                <Minimize2 className="w-4 h-4" /> Exit Kiosk
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6 flex-1">
+            {/* Left: Large Scannable Entrance QR + Roll No. Entry */}
+            <div className="lg:col-span-5 glass-card rounded-3xl p-6 flex flex-col items-center justify-center text-center space-y-5">
+              <div className="bg-white p-4 rounded-3xl shadow-2xl">
+                {qrDataUrl ? (
+                  <img src={qrDataUrl} alt="Kiosk Attendance QR" className="w-56 h-56 sm:w-64 sm:h-64" />
+                ) : (
+                  <div className="w-56 h-56 flex items-center justify-center text-slate-500 text-xs">
+                    Generating Entrance QR...
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <h3 className="text-base font-extrabold text-white">Scan with Mobile Camera</h3>
+                <p className="text-xs text-slate-400 max-w-xs mx-auto">
+                  Point any phone camera at this QR code, enter Roll No. or mobile number, and check in instantly.
+                </p>
+              </div>
+
+              <form onSubmit={handleManualMark} className="w-full max-w-sm flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Quick Roll No. (e.g. 101)"
+                  value={manualRoll}
+                  onChange={(e) => setManualRoll(e.target.value)}
+                  className="flex-1 bg-[#060b0e] border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  disabled={!dbConnected || isMarkingManual}
+                  className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold rounded-xl text-xs"
+                >
+                  {isMarkingManual ? '...' : 'Mark'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenDeskScanner}
+                  className="px-3.5 py-2.5 bg-[#060b0e] border border-slate-700 text-cyan-300 rounded-xl text-xs"
+                  title="Open Camera Pass Scanner"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
+
+            {/* Right: Live Recent Arrivals Feed */}
+            <div className="lg:col-span-7 glass-card rounded-3xl p-6 flex flex-col">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-400">Live Desk Feed</p>
+                  <h3 className="text-base font-extrabold text-white mt-0.5">Recent Check-Ins Today</h3>
+                </div>
+                {peakHour && (
+                  <span className="text-xs font-bold text-slate-300 bg-[#060b0e] border border-slate-800 px-3 py-1 rounded-xl">
+                    Peak Hour: <strong className="text-emerald-300">{peakHour.label}</strong>
+                  </span>
+                )}
+              </div>
+
+              <div className="divide-y divide-slate-800/70 overflow-y-auto flex-1 max-h-[65vh] mt-2">
+                {logs.length === 0 ? (
+                  <div className="py-20 text-center text-sm text-slate-500">
+                    Waiting for members to scan QR or enter Roll No...
+                  </div>
+                ) : (
+                  logs.slice(0, 15).map((log, idx) => {
+                    const mObj = findMemberObj(log);
+                    return (
+                      <div
+                        key={log.id}
+                        className={`py-3.5 px-3 rounded-xl flex items-center justify-between gap-3 ${
+                          idx === 0 ? 'bg-emerald-500/[0.06]' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <MemberAvatar member={mObj} className="w-11 h-11 rounded-xl border border-slate-700 flex-shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-extrabold text-sm text-white truncate">
+                              {log.memberName}{' '}
+                              <span className="text-xs font-bold text-slate-400">#{log.rollNo}</span>
+                            </p>
+                            <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap mt-0.5">
+                              <span>{log.shift}</span>
+                              <span>• {log.planName || 'Member'}</span>
+                              {mObj?.attendanceSummary && (
+                                <span className="text-cyan-300 font-semibold">
+                                  • {mObj.attendanceSummary.daysAttendedInMonth}/{mObj.attendanceSummary.cycleDays}d
+                                </span>
+                              )}
+                              {log.shiftMismatch && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">
+                                  <AlertTriangle className="w-3 h-3" /> Shift Mismatch
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right flex-shrink-0">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                              log.status === 'GRANTED'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-rose-500/20 text-rose-400'
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                          <p className="text-xs font-bold text-slate-300 mt-1">{log.timeLabel}</p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

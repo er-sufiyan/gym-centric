@@ -8,7 +8,9 @@ import {
   AlertCircle,
   Loader2,
   UserCheck,
-  RefreshCw
+  RefreshCw,
+  AlertTriangle,
+  Flame
 } from 'lucide-react';
 import { apiGetPublicAttendanceGymInfo, apiPublicMobileCheckIn } from '../../services/api';
 
@@ -178,6 +180,13 @@ export default function MobileAttendancePage() {
                       : `Check-in time saved at ${checkInResult.timeLabel}. Have a great workout!`
                     : `${checkInResult.reason || 'Membership inactive'}. Please contact your gym owner to renew.`}
                 </p>
+
+                {checkInResult.access === 'GRANTED' && checkInResult.shiftMismatch && checkInResult.shiftWarning && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[11px] font-semibold flex items-center justify-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <span>Shift Window Note: {checkInResult.shiftWarning} (Entry Allowed)</span>
+                  </div>
+                )}
               </div>
 
               <div className="p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2.5 text-xs">
@@ -204,9 +213,59 @@ export default function MobileAttendancePage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Total Check-Ins</span>
-                  <span className="font-bold text-cyan-300">{checkInResult.member?.totalCheckIns || 0}</span>
+                  <span className="text-slate-400">Total Check-Ins &amp; Streak</span>
+                  <span className="font-bold text-cyan-300 inline-flex items-center gap-2">
+                    <span>{checkInResult.member?.totalCheckIns || 0}</span>
+                    {(checkInResult.member?.attendanceSummary?.currentStreak || 0) >= 2 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold">
+                        <Flame className="w-3 h-3 text-amber-400" />
+                        {checkInResult.member.attendanceSummary.currentStreak}d
+                      </span>
+                    )}
+                  </span>
                 </div>
+                {checkInResult.member?.attendanceSummary && (
+                  <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">
+                        {checkInResult.member.attendanceSummary.totalPlanMonths > 1
+                          ? `Month ${checkInResult.member.attendanceSummary.currentMonthIndex}/${checkInResult.member.attendanceSummary.totalPlanMonths}`
+                          : 'Plan Month'}
+                      </span>
+                      <span className="font-semibold text-slate-200">
+                        {checkInResult.member.attendanceSummary.cycleStartDate} →{' '}
+                        {checkInResult.member.attendanceSummary.cycleEndDate}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Days Attended This Month</span>
+                      <span className="font-extrabold text-emerald-300">
+                        {checkInResult.member.attendanceSummary.daysAttendedInMonth} /{' '}
+                        {checkInResult.member.attendanceSummary.cycleDays} Days
+                      </span>
+                    </div>
+                    {Array.isArray(checkInResult.member.attendanceSummary.months) &&
+                      checkInResult.member.attendanceSummary.months.length > 1 && (
+                        <div className="grid grid-cols-3 gap-1.5 pt-1">
+                          {checkInResult.member.attendanceSummary.months.map((mo) => (
+                            <div
+                              key={mo.monthIndex}
+                              className={`px-2 py-1 rounded-lg border text-[10px] text-center ${
+                                mo.status === 'CURRENT'
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                  : mo.status === 'COMPLETED'
+                                  ? 'bg-cyan-500/10 border-cyan-500/25 text-cyan-200'
+                                  : 'bg-slate-900/60 border-slate-800 text-slate-500'
+                              }`}
+                            >
+                              <span className="font-bold block">M{mo.monthIndex}</span>
+                              <span>{mo.status === 'UPCOMING' ? 'Soon' : `${mo.daysCame}/${mo.daysInMonth}d`}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-2">

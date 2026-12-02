@@ -11,6 +11,7 @@ const Attendance = require('../models/Attendance');
 const { getEndOfMonthDate, runRetentionCleanup } = require('../services/cleanupService');
 const { getUploadAuthParams, deleteImageKitFiles } = require('../services/imagekitService');
 const { generateReceiptPdf } = require('../services/pdfReceiptService');
+const { generateMonthlyAttendancePdf } = require('../services/pdfAttendanceService');
 const { sendBillingNotification } = require('../services/billingNotificationService');
 const emailService = require('../services/emailService');
 
@@ -73,7 +74,298 @@ function sanitizeMemberPhotoUrl(rawUrl) {
   return trimmed;
 }
 
-function serializeMember(m) {
+function getIstDateKey(date = new Date()) {
+  return new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function getIstCalendarMonthRange(referenceDate = new Date()) {
+  const dateKey = getIstDateKey(referenceDate);
+  const [yearStr, monthStr, dayStr] = dateKey.split('-');
+  const year = Number(yearStr);
+  const monthIndex = Number(monthStr) - 1;
+  const day = Number(dayStr);
+  const lastDay = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+
+  const monthStartDate = new Date(Date.UTC(year, monthIndex, 1));
+  const monthEndDate = new Date(Date.UTC(year, monthIndex, lastDay));
+  const nextMonthStartDate = new Date(Date.UTC(year, monthIndex + 1, 1));
+
+  const monthLabel = monthStartDate.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+  const shortLabel = monthStartDate.toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+  const monthStartLabel = monthStartDate.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+  const monthEndLabel = monthEndDate.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+  const nextMonthStartLabel = nextMonthStartDate.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC'
+  });
+
+  return {
+    todayKey: dateKey,
+    year,
+    month: monthIndex + 1,
+    lastDay,
+    daysUntilReset: Math.max(0, lastDay - day),
+    monthStartKey: `${yearStr}-${monthStr}-01`,
+    monthEndKey: `${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}`,
+    monthLabel,
+    shortLabel,
+    monthStartLabel,
+    monthEndLabel,
+    nextMonthStartLabel
+  };
+}
+
+function formatAttendanceTime(date = new Date()) {
+  return new Date(date).toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
+function formatAttendanceDayName(date = new Date()) {
+  return new Date(date).toLocaleDateString('en-US', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short'
+  });
+}
+
+function getIstHour(date = new Date()) {
+  const hourStr = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    hour12: false
+  }).format(new Date(date));
+  return Number(hourStr) % 24;
+}
+
+function evaluateShiftWindow(memberShift = 'MORNING', checkedInAt = new Date()) {
+  const hour = getIstHour(checkedInAt);
+  const shift = String(memberShift || 'MORNING').toUpperCase();
+  if (shift === 'MORNING' && (hour >= 13 || hour < 4)) {
+    return {
+      shiftMismatch: true,
+      shiftWarning: `Morning shift member checked in during Evening hours (${formatAttendanceTime(checkedInAt)})`
+    };
+  }
+  if (shift === 'EVENING' && hour >= 4 && hour < 13) {
+    return {
+      shiftMismatch: true,
+      shiftWarning: `Evening shift member checked in during Morning hours (${formatAttendanceTime(checkedInAt)})`
+    };
+  }
+  return { shiftMismatch: false, shiftWarning: '' };
+}
+
+function shiftIstDateKey(dateKey, deltaDays) {
+  const [y, m, d] = String(dateKey || '').split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function diffIstDateKeys(fromKey, toKey) {
+  const [fy, fm, fd] = String(fromKey || '').split('-').map(Number);
+  const [ty, tm, td] = String(toKey || '').split('-').map(Number);
+  if (!fy || !fm || !fd || !ty || !tm || !td) return 0;
+  const fromMs = Date.UTC(fy, fm - 1, fd);
+  const toMs = Date.UTC(ty, tm - 1, td);
+  return Math.round((toMs - fromMs) / (24 * 60 * 60 * 1000));
+}
+
+function formatHourSlotLabel(hour) {
+  const fmt = (h) => {
+    const normalized = ((h % 24) + 24) % 24;
+    if (normalized === 0) return '12 AM';
+    if (normalized < 12) return `${normalized} AM`;
+    if (normalized === 12) return '12 PM';
+    return `${normalized - 12} PM`;
+  };
+  return `${fmt(hour)}–${fmt(hour + 1)}`;
+}
+
+function buildHourlyRushStats(grantedDocs = []) {
+  const buckets = new Map();
+  // Seed prime gym operating hours 5 AM .. 10 PM so chart always displays continuous timeline
+  for (let h = 5; h <= 22; h += 1) {
+    buckets.set(h, { hour: h, label: formatHourSlotLabel(h), count: 0, morningCount: 0, eveningCount: 0 });
+  }
+
+  grantedDocs.forEach((doc) => {
+    const h = getIstHour(doc.checkedInAt);
+    if (!buckets.has(h)) {
+      buckets.set(h, { hour: h, label: formatHourSlotLabel(h), count: 0, morningCount: 0, eveningCount: 0 });
+    }
+    const item = buckets.get(h);
+    item.count += 1;
+    if (doc.shift === 'EVENING') item.eveningCount += 1;
+    else item.morningCount += 1;
+  });
+
+  const hourlyStats = Array.from(buckets.values()).sort((a, b) => a.hour - b.hour);
+  let peakHour = null;
+  hourlyStats.forEach((slot) => {
+    if (slot.count > 0 && (!peakHour || slot.count > peakHour.count)) {
+      peakHour = { hour: slot.hour, label: slot.label, count: slot.count };
+    }
+  });
+
+  return { hourlyStats, peakHour };
+}
+
+function inferPlanDurationDays(member, planDurationLookup = {}) {
+  if (Number(member.planDurationDays) > 0) return Number(member.planDurationDays);
+  const name = String(member.planName || '').trim();
+  if (name && Number(planDurationLookup[name]) > 0) return Number(planDurationLookup[name]);
+  const lower = name.toLowerCase();
+  const yrMatch = lower.match(/(\d+)\s*(year|yr)/);
+  if (yrMatch) return Number(yrMatch[1]) * 365;
+  const moMatch = lower.match(/(\d+)\s*(month|mo)/);
+  if (moMatch) return Number(moMatch[1]) * 30;
+  const dayMatch = lower.match(/(\d+)\s*(day|d\b)/);
+  if (dayMatch) return Number(dayMatch[1]);
+  return 30;
+}
+
+function computeMemberAttendanceSummary(m, memberAttendanceLogs = [], planDurationLookup = {}) {
+  const durationDays = inferPlanDurationDays(m, planDurationLookup);
+  const expiry = m.expiryDate ? new Date(m.expiryDate) : new Date();
+  const admitted = new Date(m.admittedDate || m.createdAt || Date.now());
+  const msPerDay = 24 * 60 * 60 * 1000;
+
+  let planStart;
+  if (m.planStartedAt && new Date(m.planStartedAt).getTime() < expiry.getTime()) {
+    planStart = new Date(m.planStartedAt);
+  } else if (admitted.getTime() < expiry.getTime()) {
+    const spanFromAdmitted = Math.round((expiry.getTime() - admitted.getTime()) / msPerDay);
+    planStart = spanFromAdmitted <= durationDays + 2 ? admitted : new Date(expiry.getTime() - durationDays * msPerDay);
+  } else {
+    planStart = new Date(expiry.getTime() - durationDays * msPerDay);
+  }
+
+  const totalSpanDays = Math.max(1, Math.round((expiry.getTime() - planStart.getTime()) / msPerDay));
+  const totalPlanMonths = durationDays <= 35 ? 1 : Math.max(1, Math.round(durationDays / 30));
+  const nowMs = Date.now();
+  const daysSinceStart = Math.floor((nowMs - planStart.getTime()) / msPerDay);
+  const activeMonthIdx = Math.max(
+    0,
+    Math.min(totalPlanMonths - 1, Math.floor(Math.max(0, daysSinceStart) / 30))
+  );
+
+  const planStartKey = getIstDateKey(planStart);
+  const planEndKey = getIstDateKey(expiry);
+  const todayKey = getIstDateKey();
+
+  const grantedLogs = (Array.isArray(memberAttendanceLogs) ? memberAttendanceLogs : []).filter(
+    (l) => !l.status || l.status === 'GRANTED'
+  );
+
+  const todayLogs = grantedLogs.filter((l) => l.dateKey === todayKey);
+  const planLogs = grantedLogs.filter((l) => l.dateKey >= planStartKey && l.dateKey <= planEndKey);
+
+  const months = Array.from({ length: totalPlanMonths }, (_, idx) => {
+    const mStart = new Date(planStart.getTime() + idx * 30 * msPerDay);
+    const rawEnd = new Date(planStart.getTime() + (idx + 1) * 30 * msPerDay);
+    const mEnd = idx === totalPlanMonths - 1 || rawEnd.getTime() > expiry.getTime() ? expiry : rawEnd;
+    const mDays = Math.max(1, Math.round((mEnd.getTime() - mStart.getTime()) / msPerDay));
+    const mStartKey = getIstDateKey(mStart);
+    const mEndKey = getIstDateKey(mEnd);
+    const mLogs = grantedLogs.filter((l) => l.dateKey >= mStartKey && l.dateKey <= mEndKey);
+    const mDaysCame = new Set(mLogs.map((l) => l.dateKey)).size;
+
+    let monthStatus = 'UPCOMING';
+    if (idx < activeMonthIdx || (nowMs > expiry.getTime() && idx === activeMonthIdx)) {
+      monthStatus = 'COMPLETED';
+    } else if (idx === activeMonthIdx) {
+      monthStatus = 'CURRENT';
+    }
+
+    return {
+      monthIndex: idx + 1,
+      label: `Month ${idx + 1}`,
+      startDate: formatDisplayDate(mStart),
+      endDate: formatDisplayDate(mEnd),
+      startKey: mStartKey,
+      endKey: mEndKey,
+      daysInMonth: mDays,
+      daysCame: mDaysCame,
+      totalScans: mLogs.length,
+      status: monthStatus,
+      history: monthStatus === 'UPCOMING' ? [] : mLogs
+    };
+  });
+
+  const currentMonth = months[activeMonthIdx] || months[0];
+  const daysAttendedInPlan = new Set(planLogs.map((l) => l.dateKey)).size;
+
+  // Consecutive check-in streak & absence gap
+  const attendedSet = new Set(planLogs.map((l) => l.dateKey));
+  const yesterdayKey = shiftIstDateKey(todayKey, -1);
+  let streakCursor = attendedSet.has(todayKey)
+    ? todayKey
+    : attendedSet.has(yesterdayKey)
+    ? yesterdayKey
+    : '';
+  let currentStreak = 0;
+  while (streakCursor && attendedSet.has(streakCursor) && currentStreak < 366) {
+    currentStreak += 1;
+    streakCursor = shiftIstDateKey(streakCursor, -1);
+  }
+
+  const sortedAttendedKeys = Array.from(attendedSet).sort();
+  const lastCheckInDateKey = sortedAttendedKeys.length > 0 ? sortedAttendedKeys[sortedAttendedKeys.length - 1] : '';
+  const absenceAnchorKey = lastCheckInDateKey || planStartKey;
+  const daysSinceLastAttendance = Math.max(0, diffIstDateKeys(absenceAnchorKey, todayKey));
+
+  return {
+    todayLogs,
+    summary: {
+      planName: m.planName,
+      admittedDate: formatDisplayDate(admitted),
+      planStartDate: formatDisplayDate(planStart),
+      planEndDate: formatDisplayDate(expiry),
+      planDurationDays: durationDays,
+      todayKey,
+      currentMonthIndex: currentMonth.monthIndex,
+      totalPlanMonths,
+      cycleStartDate: currentMonth.startDate,
+      cycleEndDate: currentMonth.endDate,
+      cycleDays: currentMonth.daysInMonth,
+      daysAttendedInMonth: currentMonth.daysCame,
+      totalScansInMonth: currentMonth.totalScans,
+      daysAttendedInPlan,
+      currentStreak,
+      lastCheckInDate: lastCheckInDateKey ? formatDisplayDate(new Date(`${lastCheckInDateKey}T00:00:00+05:30`)) : '',
+      daysSinceLastAttendance,
+      isAbsentAlert: daysSinceLastAttendance >= 7,
+      history: currentMonth.history,
+      months
+    }
+  };
+}
+
+function serializeMember(m, memberAttendanceLogs = [], planDurationLookup = {}) {
   const daysLeft = calcDaysLeft(m.expiryDate);
   let effectiveStatus = m.status || 'ACTIVE';
   if (effectiveStatus === 'ACTIVE' && daysLeft <= 0) {
@@ -89,6 +381,9 @@ function serializeMember(m) {
   const isLeastInteract =
     isActuallyExpired && (daysLeft <= -3 || daysSinceInteraction >= 25 || (m.totalCheckIns || 0) <= 5);
 
+  const { todayLogs, summary } = computeMemberAttendanceSummary(m, memberAttendanceLogs, planDurationLookup);
+  const latestToday = todayLogs[0] || null;
+
   return {
     id: String(m._id),
     gymId: String(m.gymId),
@@ -99,15 +394,23 @@ function serializeMember(m) {
     photoUrl: sanitizeMemberPhotoUrl(m.photoUrl),
     admittedDate: formatDisplayDate(m.admittedDate || m.createdAt),
     shift: m.shift,
-    shiftTime: '',
     planName: m.planName,
     planPrice: m.planPrice,
+    planDurationDays: summary.planDurationDays,
     expiryDate: formatDisplayDate(m.expiryDate),
     daysLeft,
     status: effectiveStatus,
     lastInteractionDate: formatDisplayDate(lastInteract),
     daysSinceInteraction,
     totalCheckIns: m.totalCheckIns || 0,
+    todayCheckedIn: todayLogs.length > 0,
+    todayCheckInTime: latestToday?.timeLabel || '',
+    todayCheckInSource: latestToday?.source || '',
+    todayAttendance: todayLogs,
+    currentStreak: summary.currentStreak,
+    daysSinceLastAttendance: summary.daysSinceLastAttendance,
+    isAbsentAlert: summary.isAbsentAlert,
+    attendanceSummary: summary,
     isLeastInteract,
     lastReminderMilestone: m.lastReminderMilestone || null,
     lastReminderSentAt: m.lastReminderSentAt ? formatDisplayDate(m.lastReminderSentAt) : '',
@@ -191,7 +494,7 @@ exports.getBootstrapData = async (req, res) => {
     const gymFilter = isSuperAdmin ? { role: { $ne: 'SUPER_ADMIN' } } : { _id: req.gym._id };
     const scopedFilter = isSuperAdmin ? {} : { gymId: req.gym._id };
 
-    const [gymDocs, planDocs, memberDocs, paymentDocs, ledgerDocs, saasDocs] = await Promise.all([
+    const [gymDocs, planDocs, memberDocs, paymentDocs, ledgerDocs, saasDocs, yearlyAttendanceDocs] = await Promise.all([
       Gym.find(gymFilter).sort({ createdAt: 1 }),
       isSuperAdmin ? Promise.resolve([]) : GymPlan.find(scopedFilter).sort({ createdAt: 1 }),
       isSuperAdmin
@@ -203,8 +506,23 @@ exports.getBootstrapData = async (req, res) => {
       isSuperAdmin
         ? Promise.resolve([])
         : GymLedgerEntry.find({ ...scopedFilter, paymentDate: { $gte: startOfMonth } }).sort({ paymentDate: -1 }),
-      isSuperAdmin ? SaasPayment.find({ paymentDate: { $gte: oneYearAgo } }).sort({ paymentDate: -1 }) : Promise.resolve([])
+      isSuperAdmin ? SaasPayment.find({ paymentDate: { $gte: oneYearAgo } }).sort({ paymentDate: -1 }) : Promise.resolve([]),
+      isSuperAdmin || req.gym.saasPlan !== 'PRO+'
+        ? Promise.resolve([])
+        : Attendance.find({ ...scopedFilter, checkedInAt: { $gte: oneYearAgo }, status: 'GRANTED' }).sort({ checkedInAt: -1 })
     ]);
+
+    const attendanceByMember = {};
+    yearlyAttendanceDocs.forEach((a) => {
+      const mId = String(a.memberId);
+      if (!attendanceByMember[mId]) attendanceByMember[mId] = [];
+      attendanceByMember[mId].push(serializeAttendance(a));
+    });
+
+    const planDurationLookup = {};
+    planDocs.forEach((p) => {
+      planDurationLookup[p.name] = p.durationDays;
+    });
 
     const gyms = gymDocs.map(serializeGym);
     const plansByGym = {};
@@ -248,7 +566,7 @@ exports.getBootstrapData = async (req, res) => {
       // Never expose individual member details to Super Admin
       if (!isSuperAdmin) {
         if (!membersByGym[gId]) membersByGym[gId] = [];
-        membersByGym[gId].push(serializeMember(m));
+        membersByGym[gId].push(serializeMember(m, attendanceByMember[String(m._id)] || [], planDurationLookup));
       }
     });
 
@@ -589,7 +907,6 @@ exports.createMember = async (req, res) => {
     }
 
     const expiryDate = new Date(Date.now() + resolvedDurationDays * 24 * 60 * 60 * 1000);
-    const shiftTime = '';
     const now = new Date();
     const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -628,13 +945,14 @@ exports.createMember = async (req, res) => {
       photoFileId: String(photoFileId || '').trim(),
       admittedDate: now,
       shift,
-      shiftTime,
       planName: resolvedPlanName,
       planPrice: resolvedPlanPrice,
+      planDurationDays: resolvedDurationDays,
+      planStartedAt: now,
       expiryDate,
       status: 'ACTIVE',
       lastInteractionDate: now,
-      totalCheckIns: 1,
+      totalCheckIns: 0,
       uniqueQrCode: `GYM-${gymId.slice(-4)}-${rollNo.trim()}-${Date.now()}`
     });
 
@@ -676,9 +994,14 @@ exports.createMember = async (req, res) => {
       }).catch(() => {})
     ]);
 
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(gymId, member._id),
+      getGymPlanDurationLookup(gymId)
+    ]);
+
     return res.status(201).json({
       success: true,
-      member: serializeMember(member),
+      member: serializeMember(member, memberLogs, planDurationLookup),
       payment: serializePayment(payment),
       ledgerEntry: serializePayment(ledgerEntry),
       notification: notif.whatsapp
@@ -751,9 +1074,14 @@ exports.toggleMemberStatus = async (req, res) => {
       details: `Status changed to ${member.status}`
     }).catch(() => {});
 
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(req.params.gymId, member._id),
+      getGymPlanDurationLookup(req.params.gymId)
+    ]);
+
     return res.status(200).json({
       success: true,
-      member: serializeMember(member),
+      member: serializeMember(member, memberLogs, planDurationLookup),
       notification: notif.whatsapp
     });
   } catch (error) {
@@ -874,9 +1202,11 @@ exports.recordMemberPayment = async (req, res) => {
     member.lastReminderSentAt = null;
     member.planName = notes;
     member.planPrice = Number(amount);
+    member.planDurationDays = Number(extendDays) > 0 ? Number(extendDays) : member.planDurationDays || 30;
+    member.planStartedAt = now;
     member.expiryDate = nextExpiry;
     member.lastInteractionDate = now;
-    member.totalCheckIns = (member.totalCheckIns || 0) + 1;
+    member.totalCheckIns = 0;
     await member.save();
 
     const [payment, ledgerEntry] = await Promise.all([
@@ -904,6 +1234,7 @@ exports.recordMemberPayment = async (req, res) => {
         paymentDate: now,
         expiresAt: getEndOfMonthDate(now)
       }),
+      Attendance.deleteMany({ gymId, memberId: member._id }),
       AuditLog.create({
         gymId,
         actorRole: req.gym?.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'GYM_OWNER',
@@ -913,13 +1244,13 @@ exports.recordMemberPayment = async (req, res) => {
         rollNo: member.rollNo,
         amount: Number(amount),
         mode,
-        details: `Receipt #${receiptNo} • ${notes} (+${extendDays}d)`
+        details: `Receipt #${receiptNo} • ${notes} (+${extendDays}d) • Attendance history reset for new plan`
       }).catch(() => {})
     ]);
 
     return res.status(201).json({
       success: true,
-      member: serializeMember(member),
+      member: serializeMember(member, []),
       payment: serializePayment(payment),
       ledgerEntry: serializePayment(ledgerEntry),
       notification: notif.whatsapp
@@ -980,7 +1311,11 @@ exports.markMemberReminderSent = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Member not found' });
     }
 
-    return res.status(200).json({ success: true, member: serializeMember(member) });
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(gymId, member._id),
+      getGymPlanDurationLookup(gymId)
+    ]);
+    return res.status(200).json({ success: true, member: serializeMember(member, memberLogs, planDurationLookup) });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -998,19 +1333,6 @@ exports.getImageKitAuth = async (req, res) => {
   }
 };
 
-function getIstDateKey(date = new Date()) {
-  return new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-}
-
-function formatAttendanceTime(date = new Date()) {
-  return new Date(date).toLocaleTimeString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true
-  });
-}
-
 function serializeAttendance(a) {
   return {
     id: String(a._id),
@@ -1022,10 +1344,14 @@ function serializeAttendance(a) {
     shift: a.shift || 'MORNING',
     planName: a.planName || '',
     dateKey: a.dateKey,
+    dateLabel: formatDisplayDate(a.checkedInAt),
+    dayName: formatAttendanceDayName(a.checkedInAt),
     checkedInAt: a.checkedInAt,
     timeLabel: formatAttendanceTime(a.checkedInAt),
     source: a.source || 'MOBILE_QR',
     status: a.status || 'GRANTED',
+    shiftMismatch: Boolean(a.shiftMismatch),
+    shiftWarning: a.shiftWarning || '',
     reason: a.reason || ''
   };
 }
@@ -1038,6 +1364,29 @@ async function ensureGymAttendanceToken(gym) {
   gym.attendanceQrToken = token;
   await gym.save({ validateBeforeSave: false });
   return token;
+}
+
+async function getGymPlanDurationLookup(gymId) {
+  const plans = await GymPlan.find({ gymId }).select('name durationDays');
+  const lookup = {};
+  plans.forEach((p) => {
+    if (p.name && Number(p.durationDays) > 0) {
+      lookup[p.name] = Number(p.durationDays);
+    }
+  });
+  return lookup;
+}
+
+async function fetchMemberAttendanceLogs(gymId, memberId) {
+  const oneYearAgo = new Date();
+  oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+  const docs = await Attendance.find({
+    gymId,
+    memberId,
+    checkedInAt: { $gte: oneYearAgo },
+    status: 'GRANTED'
+  }).sort({ checkedInAt: -1 });
+  return docs.map(serializeAttendance);
 }
 
 async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_SCAN' }) {
@@ -1075,31 +1424,31 @@ async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_S
     };
   }
 
-  // Prevent accidental double-tap / browser refresh spam within 10 minutes
-  if (source === 'MOBILE_QR') {
-    const tenMinutesAgo = new Date(now.getTime() - 10 * 60 * 1000);
-    const recentRecord = await Attendance.findOne({
-      gymId,
-      memberId: member._id,
-      dateKey,
-      status: 'GRANTED',
-      checkedInAt: { $gte: tenMinutesAgo }
-    }).sort({ checkedInAt: -1 });
+  // Prevent accidental double-tap / duplicate desk scan / repeated click within 10 minutes
+  const tenMinutesAgo = new Date(now.getTime() - 10 * 60 * 1000);
+  const recentRecord = await Attendance.findOne({
+    gymId,
+    memberId: member._id,
+    dateKey,
+    status: 'GRANTED',
+    checkedInAt: { $gte: tenMinutesAgo }
+  }).sort({ checkedInAt: -1 });
 
-    if (recentRecord) {
-      return {
-        access: 'GRANTED',
-        alreadyMarked: true,
-        reason: 'Already checked in recently',
-        member,
-        record: recentRecord
-      };
-    }
+  if (recentRecord) {
+    return {
+      access: 'GRANTED',
+      alreadyMarked: true,
+      reason: `Already checked in recently at ${formatAttendanceTime(recentRecord.checkedInAt)}`,
+      member,
+      record: recentRecord
+    };
   }
 
   member.totalCheckIns = (member.totalCheckIns || 0) + 1;
   member.lastInteractionDate = now;
   await member.save();
+
+  const { shiftMismatch, shiftWarning } = evaluateShiftWindow(member.shift || 'MORNING', now);
 
   const record = await Attendance.create({
     gymId,
@@ -1113,12 +1462,16 @@ async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_S
     checkedInAt: now,
     source,
     status: 'GRANTED',
+    shiftMismatch,
+    shiftWarning,
     reason: source === 'MOBILE_QR' ? 'Mobile QR Check-In' : source === 'MANUAL' ? 'Manual Check-In' : 'Owner Scan'
   });
 
   return {
     access: 'GRANTED',
     alreadyMarked: false,
+    shiftMismatch,
+    shiftWarning,
     reason: record.reason,
     member,
     record
@@ -1132,6 +1485,17 @@ exports.recordMemberCheckIn = async (req, res) => {
   try {
     const { gymId } = req.params;
     const { qrCode = '', memberId = '', rollNo = '', source = 'OWNER_SCAN' } = req.body || {};
+
+    const gym = await Gym.findById(gymId).select('saasPlan');
+    if (!gym) {
+      return res.status(404).json({ success: false, message: 'Gym not found' });
+    }
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({
+        success: false,
+        message: 'Attendance check-in is available on the PRO+ plan.'
+      });
+    }
 
     let member = null;
     if (memberId) {
@@ -1157,13 +1521,19 @@ exports.recordMemberCheckIn = async (req, res) => {
 
     const safeSource = ['OWNER_SCAN', 'MANUAL'].includes(source) ? source : 'OWNER_SCAN';
     const result = await processMemberAttendanceCheckIn({ gymId, member, source: safeSource });
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(gymId, result.member._id),
+      getGymPlanDurationLookup(gymId)
+    ]);
 
     return res.status(200).json({
       success: true,
       access: result.access,
       alreadyMarked: result.alreadyMarked,
+      shiftMismatch: Boolean(result.record?.shiftMismatch),
+      shiftWarning: result.record?.shiftWarning || '',
       reason: result.reason,
-      member: serializeMember(result.member),
+      member: serializeMember(result.member, memberLogs, planDurationLookup),
       attendanceRecord: serializeAttendance(result.record)
     });
   } catch (error) {
@@ -1189,18 +1559,161 @@ exports.getGymAttendance = async (req, res) => {
     }
 
     const attendanceQrToken = await ensureGymAttendanceToken(gym);
+    const calendarMonth = getIstCalendarMonthRange();
     const requestedDate = String(req.query?.date || '').trim();
-    const dateKey = requestedDate || getIstDateKey();
+    const dateKey = requestedDate || calendarMonth.todayKey;
 
-    const query = dateKey === 'ALL' ? { gymId } : { gymId, dateKey };
-    const docs = await Attendance.find(query).sort({ checkedInAt: -1 }).limit(300);
+    let docs = [];
+    if (dateKey === 'ALL') {
+      docs = await Attendance.find({
+        gymId,
+        dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
+      })
+        .sort({ checkedInAt: -1 })
+        .limit(2000);
+    } else if (dateKey >= calendarMonth.monthStartKey && dateKey <= calendarMonth.monthEndKey) {
+      docs = await Attendance.find({ gymId, dateKey }).sort({ checkedInAt: -1 }).limit(500);
+    }
+
+    const todayGrantedCount =
+      dateKey === calendarMonth.todayKey
+        ? docs.filter((d) => d.status === 'GRANTED').length
+        : await Attendance.countDocuments({
+            gymId,
+            dateKey: calendarMonth.todayKey,
+            status: 'GRANTED'
+          });
+
+    const monthlyGrantedDocs =
+      dateKey === 'ALL'
+        ? docs.filter((d) => d.status === 'GRANTED')
+        : await Attendance.find({
+            gymId,
+            dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey },
+            status: 'GRANTED'
+          })
+            .select('checkedInAt shift')
+            .limit(5000);
+
+    const { hourlyStats, peakHour } = buildHourlyRushStats(monthlyGrantedDocs);
 
     return res.status(200).json({
       success: true,
       attendanceQrToken,
       dateKey,
+      todayGrantedCount,
+      calendarMonth,
+      hourlyStats,
+      peakHour,
       logs: docs.map(serializeAttendance)
     });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /api/dashboard/gyms/:gymId/attendance/pdf
+ * Downloads the current calendar month (1st to month end) Attendance History PDF for owner's offline record (PRO+)
+ */
+exports.downloadMonthlyAttendancePdf = async (req, res) => {
+  try {
+    const { gymId } = req.params;
+    const gym = await Gym.findById(gymId);
+    if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
+
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({
+        success: false,
+        message: 'Month-End Attendance PDF export is available on the PRO+ plan.'
+      });
+    }
+
+    const calendarMonth = getIstCalendarMonthRange();
+    const docs = await Attendance.find({
+      gymId,
+      dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
+    })
+      .sort({ checkedInAt: 1 })
+      .limit(5000);
+
+    const grantedLogs = docs.filter((d) => d.status === 'GRANTED');
+    const deniedLogs = docs.filter((d) => d.status === 'DENIED');
+
+    const memberMap = new Map();
+    let morningCount = 0;
+    let eveningCount = 0;
+
+    grantedLogs.forEach((doc) => {
+      if (doc.shift === 'EVENING') eveningCount += 1;
+      else morningCount += 1;
+
+      const key = String(doc.memberId);
+      if (!memberMap.has(key)) {
+        memberMap.set(key, {
+          memberName: doc.memberName || 'Member',
+          rollNo: doc.rollNo || '--',
+          shift: doc.shift || 'MORNING',
+          planName: doc.planName || '--',
+          distinctDays: new Set(),
+          totalCheckIns: 0,
+          lastCheckedInAt: doc.checkedInAt
+        });
+      }
+      const entry = memberMap.get(key);
+      entry.distinctDays.add(doc.dateKey);
+      entry.totalCheckIns += 1;
+      if (new Date(doc.checkedInAt).getTime() > new Date(entry.lastCheckedInAt).getTime()) {
+        entry.lastCheckedInAt = doc.checkedInAt;
+      }
+    });
+
+    const memberSummary = Array.from(memberMap.values())
+      .map((entry) => ({
+        memberName: entry.memberName,
+        rollNo: entry.rollNo,
+        shift: entry.shift,
+        planName: entry.planName,
+        daysPresent: entry.distinctDays.size,
+        totalCheckIns: entry.totalCheckIns,
+        lastVisitLabel: `${formatDisplayDate(entry.lastCheckedInAt)}`
+      }))
+      .sort((a, b) => b.daysPresent - a.daysPresent || b.totalCheckIns - a.totalCheckIns || a.memberName.localeCompare(b.memberName));
+
+    const generatedAtLabel = `${formatDisplayDate(new Date())}, ${formatAttendanceTime(new Date())}`;
+    const { hourlyStats, peakHour } = buildHourlyRushStats(grantedLogs);
+
+    const pdfBuffer = await generateMonthlyAttendancePdf({
+      gymName: gym.gymName,
+      city: gym.city || 'India',
+      monthLabel: calendarMonth.monthLabel,
+      monthStartLabel: calendarMonth.monthStartLabel,
+      monthEndLabel: calendarMonth.monthEndLabel,
+      generatedAtLabel,
+      summary: {
+        grantedCount: grantedLogs.length,
+        uniqueMembers: memberSummary.length,
+        morningCount,
+        eveningCount,
+        deniedCount: deniedLogs.length,
+        peakHourLabel: peakHour ? `${peakHour.label} (${peakHour.count})` : 'N/A'
+      },
+      hourlyStats,
+      memberSummary,
+      logs: docs.map(serializeAttendance)
+    });
+
+    const safeGymSlug = String(gym.gymName || 'gym')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'gym';
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="attendance-${safeGymSlug}-${calendarMonth.monthStartKey}-to-${calendarMonth.monthEndKey}.pdf"`
+    );
+    return res.send(pdfBuffer);
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -1329,12 +1842,18 @@ exports.publicMobileCheckIn = async (req, res) => {
       member,
       source: 'MOBILE_QR'
     });
-    const serialized = serializeMember(result.member);
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(gym._id, result.member._id),
+      getGymPlanDurationLookup(gym._id)
+    ]);
+    const serialized = serializeMember(result.member, memberLogs, planDurationLookup);
 
     return res.status(200).json({
       success: true,
       access: result.access,
       alreadyMarked: result.alreadyMarked,
+      shiftMismatch: Boolean(result.record?.shiftMismatch),
+      shiftWarning: result.record?.shiftWarning || '',
       reason: result.reason,
       checkedInAt: result.record.checkedInAt,
       timeLabel: formatAttendanceTime(result.record.checkedInAt),
@@ -1348,7 +1867,8 @@ exports.publicMobileCheckIn = async (req, res) => {
         expiryDate: serialized.expiryDate,
         daysLeft: serialized.daysLeft,
         status: serialized.status,
-        totalCheckIns: serialized.totalCheckIns
+        totalCheckIns: serialized.totalCheckIns,
+        attendanceSummary: serialized.attendanceSummary
       }
     });
   } catch (error) {
@@ -1513,7 +2033,11 @@ exports.updateMember = async (req, res) => {
       details: `Updated profile (Shift: ${member.shift}${member.email ? `, Email: ${member.email}` : ''})`
     }).catch(() => {});
 
-    return res.status(200).json({ success: true, member: serializeMember(member) });
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(gymId, member._id),
+      getGymPlanDurationLookup(gymId)
+    ]);
+    return res.status(200).json({ success: true, member: serializeMember(member, memberLogs, planDurationLookup) });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

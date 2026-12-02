@@ -3,6 +3,7 @@ const Member = require('../models/Member');
 const Payment = require('../models/Payment');
 const SaasPayment = require('../models/SaasPayment');
 const GymLedgerEntry = require('../models/GymLedgerEntry');
+const Attendance = require('../models/Attendance');
 
 function getEndOfMonthDate(date = new Date()) {
   return new Date(date.getFullYear(), date.getMonth() + 1, 1, 0, 0, 0, 0);
@@ -26,21 +27,24 @@ async function runRetentionCleanup() {
       { $set: { status: 'EXPIRED' } }
     );
 
-    const [deletedMemberPayments, deletedSaasPayments, deletedLedger] = await Promise.all([
+    const [deletedMemberPayments, deletedSaasPayments, deletedLedger, deletedAttendance] = await Promise.all([
       Payment.deleteMany({ paymentDate: { $lt: oneYearAgo } }),
       SaasPayment.deleteMany({ paymentDate: { $lt: oneYearAgo } }),
-      GymLedgerEntry.deleteMany({ paymentDate: { $lt: startOfCurrentMonth } })
+      GymLedgerEntry.deleteMany({ paymentDate: { $lt: startOfCurrentMonth } }),
+      Attendance.deleteMany({ checkedInAt: { $lt: oneYearAgo } })
     ]);
 
     if (
       deletedMemberPayments.deletedCount ||
       deletedSaasPayments.deletedCount ||
-      deletedLedger.deletedCount
+      deletedLedger.deletedCount ||
+      deletedAttendance.deletedCount
     ) {
       console.log(
         `[Retention Cleanup] Removed: ${deletedMemberPayments.deletedCount} member payments (>1yr), ` +
           `${deletedSaasPayments.deletedCount} SaaS payments (>1yr), ` +
-          `${deletedLedger.deletedCount} monthly ledger entries (previous month)`
+          `${deletedLedger.deletedCount} monthly ledger entries (previous month), ` +
+          `${deletedAttendance.deletedCount} attendance records (>1yr)`
       );
     }
   } catch (err) {

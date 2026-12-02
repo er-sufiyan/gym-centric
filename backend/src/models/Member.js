@@ -57,6 +57,14 @@ const memberSchema = new mongoose.Schema(
       type: Number,
       required: true
     },
+    planDurationDays: {
+      type: Number,
+      default: 30
+    },
+    planStartedAt: {
+      type: Date,
+      default: null
+    },
     expiryDate: {
       type: Date,
       required: true

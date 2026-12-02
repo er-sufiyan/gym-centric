@@ -151,6 +151,30 @@ export const apiRegenerateAttendanceQr = (gymId) =>
     method: 'POST'
   });
 
+/**
+ * Download the current calendar-month (1st to month end) Attendance History PDF for owner offline records.
+ */
+export async function downloadMonthlyAttendancePdf(gymId) {
+  const token = getActiveAuthToken();
+  const res = await fetch(`${API_BASE}/gyms/${gymId}/attendance/pdf`, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    }
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Attendance PDF download failed (${res.status})`);
+  }
+  const contentDisposition = res.headers.get('content-disposition') || '';
+  const match = contentDisposition.match(/filename="?([^"]+)"?/i);
+  const fileName = match?.[1] || 'monthly-attendance.pdf';
+  const blob = await res.blob();
+  return {
+    blobUrl: URL.createObjectURL(blob),
+    fileName
+  };
+}
+
 export async function apiGetPublicAttendanceGymInfo(gymId, token) {
   const res = await fetch(
     `${API_BASE}/public/attendance/gym-info?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}`

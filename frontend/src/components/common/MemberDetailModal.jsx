@@ -1,6 +1,29 @@
-import React, { useMemo } from 'react';
-import { X, Calendar, Clock, IndianRupee, QrCode, RefreshCw, Phone, Sun, Moon, Receipt, MessageCircle, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  X,
+  Calendar,
+  Clock,
+  IndianRupee,
+  QrCode,
+  RefreshCw,
+  Phone,
+  Sun,
+  Moon,
+  Receipt,
+  MessageCircle,
+  Trash2,
+  CheckCircle2,
+  XCircle,
+  UserCheck,
+  BellRing,
+  Mail,
+  Activity,
+  Flame,
+  AlertTriangle
+} from 'lucide-react';
 import MemberAvatar from './MemberAvatar';
+import AttendanceMiniGrid from './AttendanceMiniGrid';
+import { getMemberExpiryReminder, buildAbsentFollowUpUrl } from '../../utils/whatsapp';
 
 function parsePaymentDate(dateStr) {
   if (!dateStr) return null;
@@ -18,8 +41,21 @@ export default function MemberDetailModal({
   onRenew,
   onOpenPass,
   onSendReceipt,
-  onRemoveMember
+  onRemoveMember,
+  gymName = 'GymCentric',
+  showAttendanceStatus = false,
+  onMarkAttendance,
+  isMarkingAttendance = false
 }) {
+  const [expandedMonthIdx, setExpandedMonthIdx] = useState(null);
+
+  useEffect(() => {
+    setExpandedMonthIdx(null);
+  }, [member?.id, isOpen]);
+  const reminderInfo = useMemo(
+    () => (member ? getMemberExpiryReminder(member, gymName) : null),
+    [member, gymName]
+  );
   const { lastYearPayments, olderHiddenCount, lastYearTotal } = useMemo(() => {
     if (!member) {
       return { lastYearPayments: [], olderHiddenCount: 0, lastYearTotal: 0 };
@@ -100,6 +136,11 @@ export default function MemberDetailModal({
                 <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-1">
                   <Phone className="w-3.5 h-3.5 text-cyan-400" /> {member.phone}
                 </p>
+                {member.email && (
+                  <p className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
+                    <Mail className="w-3 h-3 text-cyan-400" /> {member.email}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -111,6 +152,27 @@ export default function MemberDetailModal({
                     Least Interact
                   </span>
                 )}
+              {reminderInfo && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                    reminderInfo.alreadySent
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-amber-500/10 text-amber-300 border border-amber-500/30'
+                  }`}
+                >
+                  {reminderInfo.alreadySent ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" />
+                      Reminder Sent{member.lastReminderSentAt ? ` (${member.lastReminderSentAt})` : ''}
+                    </>
+                  ) : (
+                    <>
+                      <BellRing className="w-3 h-3" />
+                      Reminder Not Sent ({reminderInfo.badge})
+                    </>
+                  )}
+                </span>
+              )}
               <span
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
                   member.status === 'ACTIVE'
@@ -165,6 +227,7 @@ export default function MemberDetailModal({
               </p>
               <p className="text-sm font-extrabold text-white mt-1.5 truncate" title={member.planName}>
                 {member.planName}
+                {member.planPrice ? ` • ₹${Number(member.planPrice).toLocaleString()}` : ''}
               </p>
               <p
                 className={`text-[11px] mt-0.5 font-semibold ${
@@ -181,6 +244,310 @@ export default function MemberDetailModal({
               </p>
             </div>
           </div>
+
+          {/* Activity & Interaction Status Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800/80 flex items-center justify-between text-xs">
+              <span className="text-slate-400 flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-emerald-400" /> Check-Ins (Plan)
+              </span>
+              <span className="font-extrabold text-emerald-300">{member.totalCheckIns || 0}</span>
+            </div>
+            <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800/80 flex items-center justify-between text-xs">
+              <span className="text-slate-400">Last Interaction</span>
+              <span className="font-bold text-slate-200">{member.lastInteractionDate || member.admittedDate || '-'}</span>
+            </div>
+            <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800/80 flex items-center justify-between text-xs">
+              <span className="text-slate-400">Plan Status</span>
+              <span
+                className={`font-extrabold ${
+                  member.status === 'ACTIVE'
+                    ? member.daysLeft <= 3
+                      ? 'text-amber-300'
+                      : 'text-cyan-300'
+                    : member.status === 'INACTIVE'
+                    ? 'text-slate-300'
+                    : 'text-rose-400'
+                }`}
+              >
+                {member.status === 'ACTIVE'
+                  ? member.daysLeft <= 3
+                    ? `Expiring (${member.daysLeft}d)`
+                    : 'Active'
+                  : member.status === 'INACTIVE'
+                  ? 'Paused'
+                  : 'Expired'}
+              </span>
+            </div>
+          </div>
+
+          {/* 1-Day Today's Attendance Status & 1-Month Plan-Cycle History */}
+          {showAttendanceStatus && (
+            <div className="rounded-2xl bg-[#060b0e] border border-slate-800/90 overflow-hidden">
+              <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80">
+                <div className="space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Today&apos;s Attendance (1-Day Status)
+                  </p>
+                  {member.todayCheckedIn ? (
+                    <div className="space-y-1">
+                      <p className="text-xs font-extrabold text-emerald-400 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                        Marked Present Today at {member.todayCheckInTime}
+                      </p>
+                      {Array.isArray(member.todayAttendance) && member.todayAttendance.length > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                          {member.todayAttendance.map((entry, idx) => (
+                            <span
+                              key={entry.id || idx}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-300"
+                            >
+                              {entry.timeLabel} •{' '}
+                              {entry.source === 'MOBILE_QR'
+                                ? 'Mobile QR'
+                                : entry.source === 'MANUAL'
+                                ? 'Manual'
+                                : 'Desk Scan'}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                      <XCircle className="w-4 h-4 flex-shrink-0 text-amber-400" />
+                      Not Marked Today
+                    </p>
+                  )}
+                </div>
+
+                {!member.todayCheckedIn &&
+                  member.status === 'ACTIVE' &&
+                  Number(member.daysLeft ?? 0) > 0 &&
+                  onMarkAttendance && (
+                    <button
+                      type="button"
+                      disabled={isMarkingAttendance}
+                      onClick={() => onMarkAttendance(member)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#060b0e] font-extrabold text-xs transition-colors flex-shrink-0"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      {isMarkingAttendance ? 'Saving...' : 'Mark Present Today'}
+                    </button>
+                  )}
+              </div>
+
+              {member.attendanceSummary && (
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        Plan Attendance History{' '}
+                        <span className="text-[11px] font-semibold text-cyan-300">
+                          ({member.attendanceSummary.planName})
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Admitted <strong className="text-slate-200">{member.attendanceSummary.admittedDate}</strong> •{' '}
+                        {member.attendanceSummary.totalPlanMonths > 1
+                          ? `${member.attendanceSummary.totalPlanMonths}-Month Plan (${member.attendanceSummary.planStartDate} → ${member.attendanceSummary.planEndDate})`
+                          : `Plan Month: ${member.attendanceSummary.cycleStartDate} → ${member.attendanceSummary.cycleEndDate}`}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
+                      {(member.attendanceSummary.currentStreak || 0) >= 2 && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-extrabold">
+                          <Flame className="w-3.5 h-3.5 text-amber-400" />
+                          {member.attendanceSummary.currentStreak}d Streak
+                        </span>
+                      )}
+                      <span className="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold">
+                        {member.attendanceSummary.daysAttendedInMonth} / {member.attendanceSummary.cycleDays} Days ({Math.min(100, Math.round((member.attendanceSummary.daysAttendedInMonth / Math.max(1, member.attendanceSummary.cycleDays)) * 100))}%)
+                      </span>
+                      {member.attendanceSummary.totalPlanMonths > 1 && (
+                        <span className="px-2.5 py-1 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 text-[11px] font-bold">
+                          Plan Total: {member.attendanceSummary.daysAttendedInPlan}d
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 7+ Consecutive Days Absence Retention Alert */}
+                  {member.status === 'ACTIVE' &&
+                    Number(member.daysLeft ?? 0) > 0 &&
+                    (member.attendanceSummary.daysSinceLastAttendance ?? 0) >= 7 && (
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-start gap-2.5 text-xs">
+                          <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+                          <div>
+                            <p className="font-bold text-rose-300">
+                              Absence Alert: {member.attendanceSummary.daysSinceLastAttendance} consecutive days without scan
+                            </p>
+                            <p className="text-[11px] text-slate-300 mt-0.5">
+                              {member.attendanceSummary.lastCheckInDate
+                                ? `Last attended on ${member.attendanceSummary.lastCheckInDate}.`
+                                : 'No attendance check-in recorded yet in this plan.'}{' '}
+                              Send a friendly WhatsApp follow-up to retain this member.
+                            </p>
+                          </div>
+                        </div>
+                        {buildAbsentFollowUpUrl(
+                          member,
+                          gymName,
+                          member.attendanceSummary.daysSinceLastAttendance
+                        ) && (
+                          <a
+                            href={buildAbsentFollowUpUrl(
+                              member,
+                              gymName,
+                              member.attendanceSummary.daysSinceLastAttendance
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold text-[11px] whitespace-nowrap flex-shrink-0"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> Send Check-In
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                  {/* All Months Breakdown (Shows current ongoing month times + completed months days-came status) */}
+                  <div className="space-y-2">
+                    {(Array.isArray(member.attendanceSummary.months) &&
+                    member.attendanceSummary.months.length > 0
+                      ? member.attendanceSummary.months
+                      : [
+                          {
+                            monthIndex: 1,
+                            label: 'Month 1',
+                            startDate: member.attendanceSummary.cycleStartDate,
+                            endDate: member.attendanceSummary.cycleEndDate,
+                            daysInMonth: member.attendanceSummary.cycleDays,
+                            daysCame: member.attendanceSummary.daysAttendedInMonth,
+                            status: 'CURRENT',
+                            history: member.attendanceSummary.history || []
+                          }
+                        ]
+                    ).map((mo) => {
+                      const isCurrent = mo.status === 'CURRENT';
+                      const isCompleted = mo.status === 'COMPLETED';
+                      const isUpcoming = mo.status === 'UPCOMING';
+                      const showTimes = isCurrent || expandedMonthIdx === mo.monthIndex;
+                      const pct = Math.min(100, Math.round((mo.daysCame / Math.max(1, mo.daysInMonth)) * 100));
+
+                      return (
+                        <div
+                          key={mo.monthIndex}
+                          className={`rounded-xl border p-3 ${
+                            isCurrent
+                              ? 'bg-[#0b1418] border-emerald-500/35'
+                              : isCompleted
+                              ? 'bg-[#0b1418]/70 border-slate-800'
+                              : 'bg-[#0b1418]/30 border-slate-800/60 opacity-75'
+                          }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-extrabold text-white">{mo.label}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isCurrent
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                    : isCompleted
+                                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/25'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {isCurrent ? 'Ongoing' : isCompleted ? 'Completed' : 'Upcoming'}
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                {mo.startDate} → {mo.endDate} ({mo.daysInMonth}d)
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              {!isUpcoming && (
+                                <span className="text-xs font-extrabold text-emerald-300">
+                                  {mo.daysCame} / {mo.daysInMonth} Days Came
+                                </span>
+                              )}
+                              {isCompleted && Array.isArray(mo.history) && mo.history.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedMonthIdx((prev) => (prev === mo.monthIndex ? null : mo.monthIndex))
+                                  }
+                                  className="text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 underline"
+                                >
+                                  {expandedMonthIdx === mo.monthIndex ? 'Hide Times' : 'View Times'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {!isUpcoming && (
+                            <div className="w-full h-1 rounded-full bg-slate-800 overflow-hidden mt-2">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  isCurrent ? 'bg-emerald-400' : 'bg-cyan-400'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          )}
+
+                          {showTimes && !isUpcoming && (
+                            <div className="mt-2.5 space-y-2.5">
+                              <AttendanceMiniGrid
+                                startKey={mo.startKey}
+                                daysInMonth={mo.daysInMonth}
+                                history={mo.history}
+                                todayKey={member.attendanceSummary?.todayKey}
+                              />
+                              {Array.isArray(mo.history) && mo.history.length > 0 ? (
+                                <div className="max-h-36 overflow-y-auto divide-y divide-slate-800/70 rounded-lg border border-slate-800/80 bg-[#060b0e]">
+                                  {mo.history.map((h) => (
+                                    <div
+                                      key={h.id}
+                                      className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <div className="flex items-center gap-2">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                        <span className="font-semibold text-white">
+                                          {h.dayName ? `${h.dayName}, ` : ''}
+                                          {h.dateLabel || h.dateKey}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300 font-semibold">
+                                          {h.source === 'MOBILE_QR'
+                                            ? 'Mobile QR'
+                                            : h.source === 'MANUAL'
+                                            ? 'Manual'
+                                            : 'Desk Scan'}
+                                        </span>
+                                        <span className="font-bold text-emerald-300">{h.timeLabel}</span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-slate-500">
+                                  No check-ins recorded in {mo.label} ({mo.startDate} → {mo.endDate}) yet.
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 1-Year Payment History Only */}
           <div className="rounded-2xl bg-[#060b0e] border border-slate-800/90 overflow-hidden">

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { X, Send, QrCode, Calendar, Clock, Download, Share2, CheckCircle2 } from 'lucide-react';
+import { X, Send, QrCode, Calendar, Clock, Download, Share2, CheckCircle2, XCircle, Flame } from 'lucide-react';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
 import MemberAvatar from './MemberAvatar';
+import AttendanceMiniGrid from './AttendanceMiniGrid';
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -120,7 +121,7 @@ async function buildPassCardPng({ gymName, member, qrCodeValue, qrDataUrl }) {
   return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
 }
 
-export default function QrPassModal({ isOpen, onClose, member, gymProfile }) {
+export default function QrPassModal({ isOpen, onClose, member, gymProfile, showAttendanceStatus = false }) {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [passCardUrl, setPassCardUrl] = useState('');
   const [passCardBlob, setPassCardBlob] = useState(null);
@@ -175,7 +176,16 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile }) {
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [isOpen, member?.id, qrCodeValue, gymName]);
+  }, [
+    isOpen,
+    member?.id,
+    member?.expiryDate,
+    member?.shift,
+    member?.planName,
+    member?.status,
+    qrCodeValue,
+    gymName
+  ]);
 
   if (!isOpen || !member) return null;
 
@@ -272,6 +282,38 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile }) {
 
             <h3 className="text-lg font-bold text-white mt-3">{member.name}</h3>
             <p className="text-xs text-slate-400">{member.phone}</p>
+            <div className="flex items-center justify-center gap-1.5 mt-2 flex-wrap">
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                  member.status === 'ACTIVE'
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : member.status === 'INACTIVE'
+                    ? 'bg-slate-700/40 text-slate-300 border border-slate-600/40'
+                    : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                }`}
+              >
+                {member.status === 'INACTIVE' ? 'PAUSED' : member.status}
+              </span>
+              {showAttendanceStatus && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                    member.todayCheckedIn
+                      ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                      : 'bg-amber-500/10 text-amber-300 border border-amber-500/30'
+                  }`}
+                >
+                  {member.todayCheckedIn ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" /> Present Today ({member.todayCheckInTime})
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-3 h-3" /> Not Marked Today
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Real Scannable QR Code */}
@@ -287,7 +329,7 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile }) {
           <p className="text-[10px] font-mono text-slate-400 mb-4 break-all">{qrCodeValue}</p>
 
           {/* Pass Details Pill */}
-          <div className="grid grid-cols-2 gap-2 text-left bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs mb-4">
+          <div className="grid grid-cols-2 gap-2 text-left bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs mb-3">
             <div>
               <p className="text-[10px] text-slate-500 uppercase font-semibold flex items-center gap-1">
                 <Clock className="w-3 h-3 text-emerald-400" /> Shift Slot
@@ -299,8 +341,120 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile }) {
                 <Calendar className="w-3 h-3 text-emerald-400" /> Valid Until
               </p>
               <p className="font-bold text-white mt-0.5">{member.expiryDate}</p>
+              <p
+                className={`text-[10px] font-semibold mt-0.5 ${
+                  member.daysLeft <= 0
+                    ? 'text-rose-400'
+                    : member.daysLeft <= 3
+                    ? 'text-amber-400'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {member.daysLeft > 0 ? `${member.daysLeft}d left • ${member.planName}` : `Expired • ${member.planName}`}
+              </p>
             </div>
           </div>
+
+          {showAttendanceStatus && member.attendanceSummary && (
+            <div className="text-left bg-slate-950 p-3 rounded-xl border border-slate-800 text-xs mb-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] text-slate-400 uppercase font-bold">
+                    1-Month Attendance ({member.attendanceSummary.planName})
+                  </p>
+                  <p className="text-[10px] text-cyan-300 font-semibold mt-0.5">
+                    {member.attendanceSummary.totalPlanMonths > 1
+                      ? `Month ${member.attendanceSummary.currentMonthIndex}/${member.attendanceSummary.totalPlanMonths}: `
+                      : 'Plan Cycle: '}
+                    {member.attendanceSummary.cycleStartDate} → {member.attendanceSummary.cycleEndDate}
+                  </p>
+                </div>
+                <span className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-extrabold text-[11px] flex-shrink-0">
+                  {member.attendanceSummary.daysAttendedInMonth} / {member.attendanceSummary.cycleDays}d
+                </span>
+              </div>
+
+              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 rounded-full transition-all"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (member.attendanceSummary.daysAttendedInMonth /
+                          Math.max(1, member.attendanceSummary.cycleDays)) *
+                          100
+                      )
+                    )}%`
+                  }}
+                />
+              </div>
+
+              {Array.isArray(member.attendanceSummary.months) && member.attendanceSummary.months.length > 1 && (
+                <div className="grid grid-cols-3 gap-1.5 pt-1">
+                  {member.attendanceSummary.months.map((mo) => (
+                    <div
+                      key={mo.monthIndex}
+                      className={`px-2 py-1.5 rounded-lg border text-[10px] ${
+                        mo.status === 'CURRENT'
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          : mo.status === 'COMPLETED'
+                          ? 'bg-cyan-500/10 border-cyan-500/25 text-cyan-200'
+                          : 'bg-slate-900/60 border-slate-800 text-slate-500'
+                      }`}
+                    >
+                      <p className="font-bold">{mo.label}</p>
+                      <p className="font-semibold mt-0.5">
+                        {mo.status === 'UPCOMING' ? 'Upcoming' : `${mo.daysCame}/${mo.daysInMonth}d`}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(() => {
+                const activeMo =
+                  member.attendanceSummary.months?.find((mo) => mo.status === 'CURRENT') ||
+                  member.attendanceSummary.months?.[0];
+                return (
+                  <div className="pt-1 space-y-1.5">
+                    {(member.attendanceSummary.currentStreak || 0) >= 2 && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold">
+                        <Flame className="w-3 h-3 text-amber-400" />
+                        {member.attendanceSummary.currentStreak} Day Streak
+                      </div>
+                    )}
+                    <AttendanceMiniGrid
+                      compact
+                      startKey={activeMo?.startKey}
+                      daysInMonth={activeMo?.daysInMonth || member.attendanceSummary.cycleDays}
+                      history={member.attendanceSummary.history}
+                      todayKey={member.attendanceSummary.todayKey}
+                    />
+                  </div>
+                );
+              })()}
+
+              {Array.isArray(member.attendanceSummary.history) && member.attendanceSummary.history.length > 0 ? (
+                <div className="max-h-24 overflow-y-auto space-y-1 pr-1 pt-0.5">
+                  {member.attendanceSummary.history.map((h) => (
+                    <div
+                      key={h.id}
+                      className="flex items-center justify-between text-[10px] px-2 py-1 rounded-lg bg-slate-900/90 text-slate-300"
+                    >
+                      <span className="font-semibold">
+                        {h.dayName ? `${h.dayName}, ` : ''}
+                        {h.dateLabel || h.dateKey}
+                      </span>
+                      <span className="text-emerald-300 font-bold">{h.timeLabel}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[10px] text-slate-500">No check-ins recorded in this plan month yet.</p>
+              )}
+            </div>
+          )}
 
           {actionHint && (
             <div className="mb-3 p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-medium flex items-start gap-1.5 text-left">

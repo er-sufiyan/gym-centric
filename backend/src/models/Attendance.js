@@ -58,6 +58,14 @@ const attendanceSchema = new mongoose.Schema(
       enum: ['GRANTED', 'DENIED'],
       default: 'GRANTED'
     },
+    shiftMismatch: {
+      type: Boolean,
+      default: false
+    },
+    shiftWarning: {
+      type: String,
+      default: ''
+    },
     reason: {
       type: String,
       default: ''

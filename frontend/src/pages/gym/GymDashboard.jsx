@@ -40,7 +40,7 @@ import ExpiryRemindersModal from '../../components/common/ExpiryRemindersModal';
 import MemberAvatar from '../../components/common/MemberAvatar';
 import AttendanceSection from '../../components/gym/AttendanceSection';
 import { getCurrentMonthSection } from '../../utils/billingCycle';
-import { buildWhatsAppUrl, getMemberExpiryReminder } from '../../utils/whatsapp';
+import { buildWhatsAppUrl, buildAbsentFollowUpUrl, getMemberExpiryReminder } from '../../utils/whatsapp';
 import { compressMemberPhoto, formatBytes } from '../../utils/imageCompress';
 import {
   apiCreateMember,
@@ -52,6 +52,7 @@ import {
   apiRecordMemberPayment,
   apiMarkMemberReminderSent,
   apiGetAuditLogs,
+  apiGetGymAttendance,
   apiMemberCheckIn,
   uploadMemberPhoto
 } from '../../services/api';
@@ -90,6 +91,8 @@ export default function GymDashboard({
   const [scannerMode, setScannerMode] = useState('profile'); // 'profile' | 'attendance'
   const [attendanceCount, setAttendanceCount] = useState(undefined);
   const [lastAttendanceScan, setLastAttendanceScan] = useState(null);
+  const [clearedMemberSignal, setClearedMemberSignal] = useState(null);
+  const [isMarkingAttendance, setIsMarkingAttendance] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
@@ -184,6 +187,33 @@ export default function GymDashboard({
     }
   }, [isProPlusPlan, activeTab]);
 
+  // Keep today's live attendance synced even when viewing Overview or Members tab (mobile QR scans update live)
+  useEffect(() => {
+    if (!isProPlusPlan || !dbConnected || !gymProfile?.id || activeTab === 'attendance') {
+      return undefined;
+    }
+    let cancelled = false;
+    const todayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+    const syncLiveAttendance = () => {
+      apiGetGymAttendance(gymProfile.id, todayKey)
+        .then((res) => {
+          if (cancelled) return;
+          const granted = (Array.isArray(res.logs) ? res.logs : []).filter((l) => l.status === 'GRANTED');
+          setAttendanceCount(typeof res.todayGrantedCount === 'number' ? res.todayGrantedCount : granted.length);
+          syncTodayAttendanceOntoMembers(granted);
+        })
+        .catch(() => {});
+    };
+
+    syncLiveAttendance();
+    const timer = setInterval(syncLiveAttendance, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isProPlusPlan, dbConnected, gymProfile?.id, activeTab]);
+
   useEffect(() => {
     if (!gymPlans || gymPlans.length === 0) return;
     setNewMember((prev) => {
@@ -219,6 +249,35 @@ export default function GymDashboard({
   const expiringCount = useMemo(
     () => activeMembers.filter((m) => m.daysLeft <= 3 && m.daysLeft >= 0).length,
     [activeMembers]
+  );
+
+  // Active members who have missed 5+ or 7+ consecutive days (used for retention follow-up)
+  const missingRegularMembers = useMemo(
+    () =>
+      activeMembers
+        .filter((m) => {
+          if (m.todayCheckedIn) return false;
+          const gap =
+            m.daysSinceLastAttendance ??
+            m.attendanceSummary?.daysSinceLastAttendance ??
+            m.daysSinceInteraction ??
+            0;
+          return gap >= 5;
+        })
+        .sort(
+          (a, b) =>
+            (b.daysSinceLastAttendance ?? b.attendanceSummary?.daysSinceLastAttendance ?? b.daysSinceInteraction ?? 0) -
+            (a.daysSinceLastAttendance ?? a.attendanceSummary?.daysSinceLastAttendance ?? a.daysSinceInteraction ?? 0)
+        ),
+    [activeMembers]
+  );
+  const absentSevenPlusCount = useMemo(
+    () =>
+      missingRegularMembers.filter(
+        (m) =>
+          (m.daysSinceLastAttendance ?? m.attendanceSummary?.daysSinceLastAttendance ?? m.daysSinceInteraction ?? 0) >= 7
+      ).length,
+    [missingRegularMembers]
   );
 
   const dueReminders = useMemo(() => {
@@ -319,16 +378,82 @@ export default function GymDashboard({
     { id: 'payments', label: 'Fee Ledger', icon: Receipt, count: monthlyPayments.length }
   ];
 
-  const handleAttendanceScan = async (member, qrCode = '') => {
+  const syncTodayAttendanceOntoMembers = React.useCallback(
+    (grantedLogs = []) => {
+      const grouped = {};
+      grantedLogs.forEach((entry) => {
+        const mId = String(entry.memberId || '');
+        if (!mId) return;
+        if (!grouped[mId]) grouped[mId] = [];
+        grouped[mId].push(entry);
+      });
+      setMembers((prev) =>
+        prev.map((m) => {
+          const todayList = grouped[m.id] || [];
+          const latest = todayList[0] || null;
+          let updatedSummary = m.attendanceSummary;
+          if (updatedSummary && todayList.length > 0) {
+            const existingHistory = Array.isArray(updatedSummary.history) ? updatedSummary.history : [];
+            const existingIds = new Set(existingHistory.map((h) => h.id));
+            const newEntries = todayList.filter((t) => !existingIds.has(t.id));
+            if (newEntries.length > 0) {
+              const mergedHistory = [...newEntries, ...existingHistory];
+              const existingDateKeys = new Set(existingHistory.map((h) => h.dateKey));
+              const newUniqueDays = new Set(newEntries.map((t) => t.dateKey).filter((d) => !existingDateKeys.has(d))).size;
+              const nextDaysInMonth = (updatedSummary.daysAttendedInMonth || 0) + newUniqueDays;
+              const nextMonths = Array.isArray(updatedSummary.months)
+                ? updatedSummary.months.map((mo) =>
+                    mo.status === 'CURRENT'
+                      ? {
+                          ...mo,
+                          daysCame: nextDaysInMonth,
+                          totalScans: mergedHistory.length,
+                          history: mergedHistory
+                        }
+                      : mo
+                  )
+                : updatedSummary.months;
+              updatedSummary = {
+                ...updatedSummary,
+                daysAttendedInMonth: nextDaysInMonth,
+                totalScansInMonth: mergedHistory.length,
+                daysAttendedInPlan: (updatedSummary.daysAttendedInPlan || 0) + newUniqueDays,
+                history: mergedHistory,
+                months: nextMonths
+              };
+            }
+          }
+          return {
+            ...m,
+            todayCheckedIn: todayList.length > 0,
+            todayCheckInTime: latest?.timeLabel || '',
+            todayCheckInSource: latest?.source || '',
+            todayAttendance: todayList,
+            ...(todayList.length > 0
+              ? {
+                  daysSinceLastAttendance: 0,
+                  isAbsentAlert: false
+                }
+              : {}),
+            attendanceSummary: updatedSummary
+          };
+        })
+      );
+    },
+    [setMembers]
+  );
+
+  const handleAttendanceScan = async (member, qrCode = '', source = 'OWNER_SCAN') => {
     if (!member) return;
 
     if (dbConnected && gymProfile?.id) {
+      setIsMarkingAttendance(true);
       try {
         const res = await apiMemberCheckIn(gymProfile.id, {
           qrCode,
           memberId: member.id,
           rollNo: member.rollNo,
-          source: 'OWNER_SCAN'
+          source
         });
         const updatedMember = res.member || member;
         const access = res.access === 'GRANTED' ? 'GRANTED' : 'DENIED';
@@ -337,24 +462,45 @@ export default function GymDashboard({
         setLastAttendanceScan({
           member: updatedMember,
           access,
+          alreadyMarked: Boolean(res.alreadyMarked),
           attendanceRecord: res.attendanceRecord || null
         });
+        if (access === 'GRANTED' && !res.alreadyMarked) {
+          setAttendanceCount((prev) => (typeof prev === 'number' ? prev + 1 : 1));
+        }
         showToast(
-          access === 'GRANTED'
-            ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
-            : `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
+          res.alreadyMarked
+            ? `${updatedMember.name} (#${updatedMember.rollNo}) already checked in at ${res.attendanceRecord?.timeLabel || 'recently'}.`
+            : access === 'DENIED'
+            ? `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
+            : res.shiftMismatch && res.shiftWarning
+            ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}) • ${res.shiftWarning}`
+            : `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
         );
       } catch (err) {
         showToast(err?.message || 'Failed to mark attendance.');
+      } finally {
+        setIsMarkingAttendance(false);
       }
       return;
     }
 
     const isGranted = member.status === 'ACTIVE' && Number(member.daysLeft ?? 0) > 0;
+    const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const offlineEntry = {
+      id: `${member.id}-${Date.now()}`,
+      timeLabel: nowTime,
+      source,
+      status: isGranted ? 'GRANTED' : 'DENIED'
+    };
     const updatedMember = isGranted
       ? {
           ...member,
-          totalCheckIns: (member.totalCheckIns || 0) + 1
+          totalCheckIns: (member.totalCheckIns || 0) + 1,
+          todayCheckedIn: true,
+          todayCheckInTime: nowTime,
+          todayCheckInSource: source,
+          todayAttendance: [offlineEntry, ...(Array.isArray(member.todayAttendance) ? member.todayAttendance : [])]
         }
       : member;
     if (isGranted) {
@@ -561,11 +707,11 @@ export default function GymDashboard({
         rollNo: snapshotMember.rollNo.trim(),
         phone: snapshotMember.phone.trim(),
         admittedDate,
-        shiftTime: '',
         expiryDate: formattedExpiry,
         daysLeft: resolvedDurationDays,
         status: 'ACTIVE',
-        rank: null,
+        totalCheckIns: 0,
+        todayCheckedIn: false,
         photoUrl: String(snapshotMember.photoUrl || '').trim()
       };
 
@@ -615,7 +761,6 @@ export default function GymDashboard({
       recipientPhone: snapshotMember.phone.trim(),
       rollNo: snapshotMember.rollNo.trim(),
       shift: snapshotMember.shift,
-      shiftTime: '',
       planName: resolvedPlanName,
       amount: resolvedPlanPrice,
       mode: snapshotMember.paymentMode || 'CASH',
@@ -806,6 +951,8 @@ export default function GymDashboard({
         setPayments((prev) => [res.payment, ...prev]);
         setLedgerEntries((prev) => [res.ledgerEntry || res.payment, ...prev]);
         setMembers((prev) => prev.map((m) => (m.id === targetMember.id ? res.member : m)));
+        setClearedMemberSignal({ memberId: targetMember.id, at: Date.now() });
+        setLastAttendanceScan((prev) => (prev?.member?.id === targetMember.id ? null : prev));
         setIsPaymentModalOpen(false);
         showToast(`₹${res.payment.amount.toLocaleString()} (${res.payment.mode}) saved & WhatsApp receipt sent!`);
         return;
@@ -825,6 +972,48 @@ export default function GymDashboard({
       setPayments((prev) => [newPayment, ...prev]);
       setLedgerEntries((prev) => [newPayment, ...prev]);
 
+      const newDuration = Number(snapshotPayForm.extendDays) || 30;
+      const newMonthsCount = newDuration <= 35 ? 1 : Math.max(1, Math.round(newDuration / 30));
+      const fmtStepDate = (d) =>
+        d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
+      const nowDateObj = new Date();
+      const expiryDateObj = parseDisplayDate(nextExpiry) || new Date(nowDateObj.getTime() + newDuration * 86400000);
+      const optimisticMonths = Array.from({ length: newMonthsCount }, (_, idx) => {
+        const mStart = new Date(nowDateObj.getTime() + idx * 30 * 86400000);
+        const rawEnd = new Date(nowDateObj.getTime() + (idx + 1) * 30 * 86400000);
+        const mEnd = idx === newMonthsCount - 1 || rawEnd.getTime() > expiryDateObj.getTime() ? expiryDateObj : rawEnd;
+        const mDays = Math.max(1, Math.round((mEnd.getTime() - mStart.getTime()) / 86400000));
+        return {
+          monthIndex: idx + 1,
+          label: `Month ${idx + 1}`,
+          startDate: fmtStepDate(mStart),
+          endDate: fmtStepDate(mEnd),
+          daysInMonth: mDays,
+          daysCame: 0,
+          totalScans: 0,
+          status: idx === 0 ? 'CURRENT' : 'UPCOMING',
+          history: []
+        };
+      });
+      const firstMonth = optimisticMonths[0];
+      const freshSummary = {
+        planName: snapshotPayForm.notes,
+        admittedDate: targetMember.admittedDate || payDate,
+        planStartDate: payDate,
+        planEndDate: nextExpiry,
+        planDurationDays: newDuration,
+        currentMonthIndex: 1,
+        totalPlanMonths: newMonthsCount,
+        cycleStartDate: firstMonth.startDate,
+        cycleEndDate: firstMonth.endDate,
+        cycleDays: firstMonth.daysInMonth,
+        daysAttendedInMonth: 0,
+        totalScansInMonth: 0,
+        daysAttendedInPlan: 0,
+        history: [],
+        months: optimisticMonths
+      };
+
       setMembers((prev) =>
         prev.map((m) =>
           m.id === targetMember.id
@@ -835,12 +1024,21 @@ export default function GymDashboard({
                 lastReminderSentAt: null,
                 planName: snapshotPayForm.notes,
                 planPrice: Number(snapshotPayForm.amount),
+                planDurationDays: newDuration,
                 daysLeft: stackedDaysLeft,
-                expiryDate: nextExpiry
+                expiryDate: nextExpiry,
+                totalCheckIns: 0,
+                todayCheckedIn: false,
+                todayCheckInTime: '',
+                todayCheckInSource: '',
+                todayAttendance: [],
+                attendanceSummary: freshSummary
               }
             : m
         )
       );
+      setClearedMemberSignal({ memberId: targetMember.id, at: Date.now() });
+      setLastAttendanceScan((prev) => (prev?.member?.id === targetMember.id ? null : prev));
 
       setIsPaymentModalOpen(false);
       showToast(`₹${Number(snapshotPayForm.amount).toLocaleString()} (${snapshotPayForm.mode}) saved — ${targetMember.name} is ACTIVE.`);
@@ -856,7 +1054,6 @@ export default function GymDashboard({
       recipientPhone: targetMember.phone,
       rollNo: targetMember.rollNo,
       shift: targetMember.shift,
-      shiftTime: targetMember.shiftTime,
       planName: snapshotPayForm.notes,
       amount: Number(snapshotPayForm.amount),
       mode: snapshotPayForm.mode,
@@ -884,7 +1081,6 @@ export default function GymDashboard({
       recipientEmail: matchedMember?.email || '',
       rollNo: payment.rollNo,
       shift: matchedMember?.shift,
-      shiftTime: matchedMember?.shiftTime,
       planName: payment.planName || 'Membership Fee',
       amount: payment.amount,
       mode: payment.mode,
@@ -1504,6 +1700,96 @@ export default function GymDashboard({
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
             <>
+              {/* Today's Action Card — Connects Reminders, Live Attendance & 7+ Day Absence Follow-Up */}
+              <div className="glass-card rounded-2xl p-4 sm:p-5 border border-slate-800/90 space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
+                      Today&apos;s Owner Action Desk
+                    </p>
+                    <h3 className="text-sm font-extrabold text-white mt-0.5">
+                      Quick Daily Check-In, Expiry &amp; Retention Tasks
+                    </h3>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setIsRemindersModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold transition-colors"
+                    >
+                      <BellRing className="w-3.5 h-3.5" />
+                      {dueReminders.length} Expiry {dueReminders.length === 1 ? 'Reminder' : 'Reminders'}
+                    </button>
+
+                    {isProPlusPlan && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('attendance')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold transition-colors"
+                      >
+                        <CalendarCheck2 className="w-3.5 h-3.5" />
+                        {attendanceCount ?? activeMembers.filter((m) => m.todayCheckedIn).length} Present Today
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab(isProPlusPlan ? 'attendance' : 'members')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                        absentSevenPlusCount > 0
+                          ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-300'
+                          : 'bg-[#060b0e] border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      {missingRegularMembers.length} Missing 5d+ ({absentSevenPlusCount} critical 7d+)
+                    </button>
+                  </div>
+                </div>
+
+                {missingRegularMembers.length > 0 && (
+                  <div className="pt-2.5 border-t border-slate-800/80 flex items-center gap-2 overflow-x-auto pb-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300 whitespace-nowrap flex-shrink-0">
+                      Follow Up:
+                    </span>
+                    {missingRegularMembers.slice(0, 6).map((m) => {
+                      const gap =
+                        m.daysSinceLastAttendance ??
+                        m.attendanceSummary?.daysSinceLastAttendance ??
+                        m.daysSinceInteraction ??
+                        5;
+                      const waCheckIn = buildAbsentFollowUpUrl(m, gymProfile?.gymName || 'GymCentric', gap);
+                      return (
+                        <div
+                          key={m.id}
+                          className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#060b0e] border border-slate-800 text-[11px] flex-shrink-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDetailMember(m)}
+                            className="font-bold text-white hover:text-cyan-300 transition-colors"
+                          >
+                            {m.name} <span className="text-slate-400">({gap}d)</span>
+                          </button>
+                          {waCheckIn && (
+                            <a
+                              href={waCheckIn}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold text-[10px]"
+                              title={`Send friendly WhatsApp check-in to ${m.name}`}
+                            >
+                              <MessageCircle className="w-3 h-3" /> Ping
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <StatCard
                   title="Active Members"
@@ -1687,8 +1973,10 @@ export default function GymDashboard({
               onSelectMember={setSelectedDetailMember}
               onRenewMember={openPayForMember}
               lastDeskScan={lastAttendanceScan}
+              clearedMemberSignal={clearedMemberSignal}
               showToast={showToast}
               onCountChange={setAttendanceCount}
+              onTodayAttendanceSync={syncTodayAttendanceOntoMembers}
             />
           )}
 
@@ -1707,26 +1995,69 @@ export default function GymDashboard({
                 </div>
 
                 <div className="space-y-2.5">
-                  {gymPlans.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between p-3.5 rounded-xl bg-[#060b0e] border border-slate-800 text-xs"
-                    >
-                      <div>
-                        <p className="font-bold text-white text-sm">{p.name}</p>
-                        <p className="text-[11px] text-slate-400">{p.durationDays} Days Validity</p>
+                  {gymPlans.map((p) => {
+                    const planMembers = members.filter(
+                      (m) => String(m.planName || '').trim().toLowerCase() === String(p.name || '').trim().toLowerCase()
+                    );
+                    const planActive = planMembers.filter((m) => m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0).length;
+                    const planExpiring = planMembers.filter(
+                      (m) => m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0 && Number(m.daysLeft ?? 0) <= 3
+                    ).length;
+                    const planPaused = planMembers.filter((m) => m.status === 'INACTIVE').length;
+                    const planExpired = planMembers.filter(
+                      (m) => m.status === 'EXPIRED' || (m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) <= 0)
+                    ).length;
+                    const planMonths = p.durationDays <= 35 ? 1 : Math.max(1, Math.round(p.durationDays / 30));
+
+                    return (
+                      <div
+                        key={p.id}
+                        className="p-3.5 rounded-xl bg-[#060b0e] border border-slate-800 text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-white text-sm">{p.name}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {p.durationDays} Days Validity • {planMonths} {planMonths === 1 ? 'Month Cycle' : 'Months History'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="font-extrabold text-cyan-300 text-sm">₹{p.price.toLocaleString()}</span>
+                            <button
+                              onClick={() => handleDeletePlan(p.id)}
+                              className="text-slate-500 hover:text-rose-400 p-1.5 rounded-lg hover:bg-slate-900"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-800/70">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300">
+                            {planMembers.length} Enrolled
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300">
+                            {planActive} Active
+                          </span>
+                          {planExpiring > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300">
+                              {planExpiring} Expiring (≤3d)
+                            </span>
+                          )}
+                          {planPaused > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700/50 text-slate-300">
+                              {planPaused} Paused
+                            </span>
+                          )}
+                          {planExpired > 0 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-400">
+                              {planExpired} Expired
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="font-extrabold text-cyan-300 text-sm">₹{p.price.toLocaleString()}</span>
-                        <button
-                          onClick={() => handleDeletePlan(p.id)}
-                          className="text-slate-500 hover:text-rose-400 p-1.5 rounded-lg hover:bg-slate-900"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -2392,8 +2723,13 @@ export default function GymDashboard({
         <QrPassModal
           isOpen={!!selectedPassMember}
           onClose={() => setSelectedPassMember(null)}
-          member={selectedPassMember}
+          member={
+            selectedPassMember
+              ? members.find((m) => m.id === selectedPassMember.id) || selectedPassMember
+              : null
+          }
           gymProfile={gymProfile}
+          showAttendanceStatus={isProPlusPlan}
         />
       )}
 
@@ -2423,11 +2759,21 @@ export default function GymDashboard({
       <MemberDetailModal
         isOpen={!!selectedDetailMember}
         onClose={() => setSelectedDetailMember(null)}
-        member={selectedDetailMember}
+        member={
+          selectedDetailMember
+            ? members.find((m) => m.id === selectedDetailMember.id) || selectedDetailMember
+            : null
+        }
         payments={payments}
         onRenew={openPayForMember}
         onOpenPass={isProPlan ? setSelectedPassMember : undefined}
         onRemoveMember={(member) => setMemberToRemove(member)}
+        gymName={gymProfile?.gymName || 'GymCentric'}
+        showAttendanceStatus={isProPlusPlan}
+        isMarkingAttendance={isMarkingAttendance}
+        onMarkAttendance={
+          isProPlusPlan ? (member) => handleAttendanceScan(member, '', 'MANUAL') : undefined
+        }
         onSendReceipt={(payment, member) => {
           setSelectedDetailMember(null);
           openMemberReceipt(payment, member);

@@ -21,11 +21,21 @@ export function getCalendarMonthWindow(referenceDate = new Date()) {
   const monthStartLabel = fmt(new Date(curYear, curMonth, 1));
   const monthEndLabel = fmt(new Date(curYear, curMonth, lastDayOfMonth));
   const nextMonthStartLabel = fmt(new Date(curYear, curMonth + 1, 1));
+  const mm = String(curMonth + 1).padStart(2, '0');
+  const monthStartKey = `${curYear}-${mm}-01`;
+  const monthEndKey = `${curYear}-${mm}-${String(lastDayOfMonth).padStart(2, '0')}`;
+  const monthLabel = new Date(curYear, curMonth, 1).toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric'
+  });
 
   return {
     lastDayOfMonth,
     today,
     daysUntilReset,
+    monthLabel,
+    monthStartKey,
+    monthEndKey,
     monthStartLabel,
     monthEndLabel,
     nextMonthStartLabel
