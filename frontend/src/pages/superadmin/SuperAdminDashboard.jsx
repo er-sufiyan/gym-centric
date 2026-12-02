@@ -124,7 +124,7 @@ export default function SuperAdminDashboard({
       return list.reduce(
         (acc, m) => {
           const daysLeft = Number(m.daysLeft ?? 0);
-          const isBlockedOrExpired = m.status === 'EXPIRED' || daysLeft <= 0;
+          const isBlockedOrExpired = m.status !== 'ACTIVE' || daysLeft <= 0;
           acc.total += 1;
           if (isBlockedOrExpired) {
             acc.blocked += 1;

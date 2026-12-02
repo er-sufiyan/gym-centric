@@ -49,9 +49,9 @@ function buildReceiptText({ type, gymName, memberName, rollNo, planName, amount,
     return [
       `⚠️ *Membership Deactivated — ${gymName}*`,
       ``,
-      `Hi ${memberName} (#${rollNo}), your membership at *${gymName}* has been marked as *EXPIRED*.`,
+      `Hi ${memberName} (#${rollNo}), your membership at *${gymName}* has been marked as *INACTIVE (PAUSED)*.`,
       ``,
-      `Please visit the gym or contact your gym owner to renew.`,
+      `Please visit the gym or contact your gym owner to reactivate.`,
       `This is an automated notification for your records.`
     ].filter(Boolean).join('\n');
   }

@@ -63,7 +63,7 @@ const memberSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['ACTIVE', 'EXPIRED'],
+      enum: ['ACTIVE', 'EXPIRED', 'INACTIVE'],
       default: 'ACTIVE'
     },
     expiredAt: {

@@ -73,9 +73,19 @@ function sanitizeMemberPhotoUrl(rawUrl) {
 
 function serializeMember(m) {
   const daysLeft = calcDaysLeft(m.expiryDate);
+  let effectiveStatus = m.status || 'ACTIVE';
+  if (effectiveStatus === 'ACTIVE' && daysLeft <= 0) {
+    effectiveStatus = 'EXPIRED';
+  } else if (effectiveStatus === 'EXPIRED' && daysLeft > 0) {
+    // Legacy manually-deactivated records had status='EXPIRED' even with days left
+    effectiveStatus = 'INACTIVE';
+  }
+
   const lastInteract = m.lastInteractionDate || m.updatedAt || m.createdAt;
   const daysSinceInteraction = Math.max(0, Math.floor((Date.now() - new Date(lastInteract).getTime()) / (1000 * 60 * 60 * 24)));
-  const isLeastInteract = m.status === 'EXPIRED' && (daysLeft <= -3 || daysSinceInteraction >= 25 || (m.totalCheckIns || 0) <= 5);
+  const isActuallyExpired = effectiveStatus === 'EXPIRED' && daysLeft <= 0;
+  const isLeastInteract =
+    isActuallyExpired && (daysLeft <= -3 || daysSinceInteraction >= 25 || (m.totalCheckIns || 0) <= 5);
 
   return {
     id: String(m._id),
@@ -92,7 +102,7 @@ function serializeMember(m) {
     planPrice: m.planPrice,
     expiryDate: formatDisplayDate(m.expiryDate),
     daysLeft,
-    status: m.status,
+    status: effectiveStatus,
     lastInteractionDate: formatDisplayDate(lastInteract),
     daysSinceInteraction,
     totalCheckIns: m.totalCheckIns || 0,
@@ -222,7 +232,7 @@ exports.getBootstrapData = async (req, res) => {
       }
 
       const daysLeft = calcDaysLeft(m.expiryDate);
-      const isExpiredOrBlocked = m.status === 'EXPIRED' || daysLeft <= 0;
+      const isExpiredOrBlocked = m.status !== 'ACTIVE' || daysLeft <= 0;
       memberStatsByGym[gId].total += 1;
       if (isExpiredOrBlocked) {
         memberStatsByGym[gId].blocked += 1;
@@ -686,7 +696,7 @@ exports.toggleMemberStatus = async (req, res) => {
     const member = await Member.findOne({ _id: req.params.memberId, gymId: req.params.gymId });
     if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
 
-    const nextStatus = member.status === 'ACTIVE' ? 'EXPIRED' : 'ACTIVE';
+    const nextStatus = member.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     let nextExpiryDate = member.expiryDate;
     if (nextStatus === 'ACTIVE' && new Date(member.expiryDate) < new Date()) {
       nextExpiryDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
@@ -720,7 +730,7 @@ exports.toggleMemberStatus = async (req, res) => {
       member.lastReminderSentAt = null;
       member.expiryDate = nextExpiryDate;
     } else {
-      member.expiredAt = new Date();
+      member.expiredAt = null;
     }
     await member.save();
 
@@ -820,7 +830,10 @@ exports.recordMemberPayment = async (req, res) => {
     if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
 
     const now = new Date();
-    const nextExpiry = new Date(Date.now() + Number(extendDays) * 24 * 60 * 60 * 1000);
+    const existingExpiry = member.expiryDate ? new Date(member.expiryDate) : now;
+    // Stack new plan days onto remaining active days instead of overwriting them
+    const baseDate = existingExpiry.getTime() > now.getTime() ? existingExpiry : now;
+    const nextExpiry = new Date(baseDate.getTime() + Number(extendDays) * 24 * 60 * 60 * 1000);
     const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const gym = await Gym.findById(gymId).select('gymName');
@@ -1008,10 +1021,10 @@ exports.recordMemberCheckIn = async (req, res) => {
     }
 
     const daysLeft = calcDaysLeft(member.expiryDate);
-    const isExpired = member.status === 'EXPIRED' || daysLeft <= 0;
+    const isExpiredByDate = daysLeft <= 0;
 
-    if (isExpired) {
-      if (member.status !== 'EXPIRED') {
+    if (member.status !== 'ACTIVE' || isExpiredByDate) {
+      if (isExpiredByDate && member.status === 'ACTIVE') {
         member.status = 'EXPIRED';
         await member.save();
       }

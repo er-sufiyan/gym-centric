@@ -104,24 +104,32 @@ export default function MemberDetailModal({
             </div>
 
             <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
-              {(member.isLeastInteract || (member.status === 'EXPIRED' && member.daysLeft <= -3)) && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  Least Interact
-                </span>
-              )}
+              {member.status === 'EXPIRED' &&
+                member.daysLeft <= 0 &&
+                (member.isLeastInteract || member.daysLeft <= -3) && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    Least Interact
+                  </span>
+                )}
               <span
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
                   member.status === 'ACTIVE'
                     ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                    : member.status === 'INACTIVE'
+                    ? 'bg-slate-700/40 text-slate-300 border border-slate-600/40'
                     : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                 }`}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    member.status === 'ACTIVE' ? 'bg-cyan-400' : 'bg-rose-400'
+                    member.status === 'ACTIVE'
+                      ? 'bg-cyan-400'
+                      : member.status === 'INACTIVE'
+                      ? 'bg-slate-400'
+                      : 'bg-rose-400'
                   }`}
                 ></span>
-                {member.status}
+                {member.status === 'INACTIVE' ? 'PAUSED' : member.status}
               </span>
             </div>
           </div>

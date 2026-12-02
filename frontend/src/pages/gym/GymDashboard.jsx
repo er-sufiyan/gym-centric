@@ -188,10 +188,18 @@ export default function GymDashboard({
 
   const isLeastInteractMember = (m) =>
     m.status === 'EXPIRED' &&
+    Number(m.daysLeft ?? 0) <= 0 &&
     Boolean(m.isLeastInteract || m.daysLeft <= -3 || (m.daysSinceInteraction || 0) >= 25 || (m.totalCheckIns || 0) <= 5);
 
-  const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
-  const expiredMembers = useMemo(() => members.filter((m) => m.status === 'EXPIRED'), [members]);
+  const activeMembers = useMemo(
+    () => members.filter((m) => m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0),
+    [members]
+  );
+  const inactiveMembers = useMemo(() => members.filter((m) => m.status === 'INACTIVE'), [members]);
+  const expiredMembers = useMemo(
+    () => members.filter((m) => m.status === 'EXPIRED' || (m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) <= 0)),
+    [members]
+  );
   const leastInteractMembers = useMemo(() => members.filter(isLeastInteractMember), [members]);
   const expiringCount = useMemo(
     () => activeMembers.filter((m) => m.daysLeft <= 3 && m.daysLeft >= 0).length,
@@ -239,6 +247,8 @@ export default function GymDashboard({
   const visibleDirectoryMembers = filterByQueryAndShift(
     memberStatusFilter === 'ACTIVE'
       ? activeMembers
+      : memberStatusFilter === 'INACTIVE'
+      ? inactiveMembers
       : memberStatusFilter === 'EXPIRED'
       ? expiredMembers
       : memberStatusFilter === 'LEAST_INTERACT'
@@ -699,14 +709,17 @@ export default function GymDashboard({
       .replace(/ /g, '-');
 
     const today = new Date();
-    today.setDate(today.getDate() + Number(payForm.extendDays));
-    const nextExpiry = today
+    const existingExpiry = parseDisplayDate(targetMember.expiryDate);
+    const baseDate = existingExpiry && existingExpiry.getTime() > today.getTime() ? existingExpiry : today;
+    const nextExpiryObj = new Date(baseDate.getTime() + Number(payForm.extendDays) * 24 * 60 * 60 * 1000);
+    const nextExpiry = nextExpiryObj
       .toLocaleDateString('en-GB', {
         day: '2-digit',
         month: 'short',
         year: 'numeric'
       })
       .replace(/ /g, '-');
+    const stackedDaysLeft = Math.max(1, Math.ceil((nextExpiryObj.getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
 
     const snapshotPayForm = { ...payForm };
 
@@ -747,9 +760,11 @@ export default function GymDashboard({
             ? {
                 ...m,
                 status: 'ACTIVE',
+                lastReminderMilestone: null,
+                lastReminderSentAt: null,
                 planName: snapshotPayForm.notes,
                 planPrice: Number(snapshotPayForm.amount),
-                daysLeft: Number(snapshotPayForm.extendDays),
+                daysLeft: stackedDaysLeft,
                 expiryDate: nextExpiry
               }
             : m
@@ -844,12 +859,14 @@ export default function GymDashboard({
     setMembers((prev) =>
       prev.map((m) => {
         if (m.id === memberId) {
-          nextStatus = m.status === 'ACTIVE' ? 'EXPIRED' : 'ACTIVE';
+          nextStatus = m.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
           targetName = m.name;
           return {
             ...m,
             status: nextStatus,
-            daysLeft: nextStatus === 'ACTIVE' ? Math.max(m.daysLeft, 30) : 0
+            lastReminderMilestone: nextStatus === 'ACTIVE' ? null : m.lastReminderMilestone,
+            lastReminderSentAt: nextStatus === 'ACTIVE' ? null : m.lastReminderSentAt,
+            daysLeft: nextStatus === 'ACTIVE' ? (Number(m.daysLeft ?? 0) > 0 ? m.daysLeft : 30) : m.daysLeft
           };
         }
         return m;
@@ -1020,15 +1037,21 @@ export default function GymDashboard({
                       className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                         member.status === 'ACTIVE'
                           ? 'bg-cyan-500/15 text-cyan-300'
+                          : member.status === 'INACTIVE'
+                          ? 'bg-slate-700/40 text-slate-300 border border-slate-600/40'
                           : 'bg-rose-500/20 text-rose-400'
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          member.status === 'ACTIVE' ? 'bg-cyan-400' : 'bg-rose-400'
+                          member.status === 'ACTIVE'
+                            ? 'bg-cyan-400'
+                            : member.status === 'INACTIVE'
+                            ? 'bg-slate-400'
+                            : 'bg-rose-400'
                         }`}
                       ></span>
-                      {member.status}
+                      {member.status === 'INACTIVE' ? 'PAUSED' : member.status}
                     </span>
 
                     {isLeastInteractMember(member) && (
@@ -1532,11 +1555,14 @@ export default function GymDashboard({
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  {/* Status Filter: All / Active / Expired / Least Interact */}
+                  {/* Status Filter: All / Active / Paused / Expired / Least Interact */}
                   <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs flex-wrap">
                     {[
                       { id: 'ALL', label: `All (${members.length})` },
                       { id: 'ACTIVE', label: `Active (${activeMembers.length})` },
+                      ...(inactiveMembers.length > 0
+                        ? [{ id: 'INACTIVE', label: `Paused (${inactiveMembers.length})` }]
+                        : []),
                       { id: 'EXPIRED', label: `Expired (${expiredMembers.length})` },
                       { id: 'LEAST_INTERACT', label: `Least Interact (${leastInteractMembers.length})` }
                     ].map((st) => (
@@ -1549,6 +1575,8 @@ export default function GymDashboard({
                               ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                               : st.id === 'LEAST_INTERACT'
                               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                              : st.id === 'INACTIVE'
+                              ? 'bg-slate-700/40 text-slate-200 border border-slate-600/50'
                               : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
                             : 'text-slate-400 hover:text-white border border-transparent'
                         }`}
@@ -1825,7 +1853,20 @@ export default function GymDashboard({
                 </label>
                 <select
                   value={payForm.memberId}
-                  onChange={(e) => setPayForm({ ...payForm, memberId: e.target.value })}
+                  onChange={(e) => {
+                    const nextMemberId = e.target.value;
+                    const chosenMember = members.find((m) => m.id === nextMemberId);
+                    const matchedPlan =
+                      (chosenMember && gymPlans.find((p) => p.name === chosenMember.planName)) || gymPlans[0];
+                    setPayForm((prev) => ({
+                      ...prev,
+                      memberId: nextMemberId,
+                      selectedPlanId: matchedPlan?.id || prev.selectedPlanId,
+                      amount: String(matchedPlan?.price || chosenMember?.planPrice || prev.amount || 1200),
+                      extendDays: matchedPlan?.durationDays || prev.extendDays || 30,
+                      notes: matchedPlan?.name || chosenMember?.planName || prev.notes
+                    }));
+                  }}
                   className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
                 >
                   {members.map((m) => (

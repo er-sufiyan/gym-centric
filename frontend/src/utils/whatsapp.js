@@ -31,6 +31,8 @@ export function buildWhatsAppUrl(phone, text = '') {
  */
 export function getMemberExpiryReminder(member, gymName = 'GymCentric') {
   if (!member) return null;
+  if (member.status === 'INACTIVE') return null;
+
   const daysLeft = Number(member.daysLeft ?? 0);
   const isExpired = member.status === 'EXPIRED' || daysLeft <= 0;
 

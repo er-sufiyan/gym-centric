@@ -171,7 +171,7 @@ class EmailService {
     const isStatusChange =
       opts.type === 'STATUS_CHANGE_ACTIVE' || opts.type === 'STATUS_CHANGE_EXPIRED';
     const subject = isStatusChange
-      ? `${gymName}: Membership Status Update (${opts.type === 'STATUS_CHANGE_ACTIVE' ? 'ACTIVE' : 'EXPIRED'})`
+      ? `${gymName}: Membership Status Update (${opts.type === 'STATUS_CHANGE_ACTIVE' ? 'ACTIVE' : 'INACTIVE'})`
       : `${gymName}: Official Fee Receipt #${opts.receiptNo || ''}`;
 
     const text = isStatusChange

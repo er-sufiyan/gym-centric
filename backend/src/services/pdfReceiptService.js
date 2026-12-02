@@ -229,7 +229,7 @@ function generateReceiptPdf(data) {
           .fontSize(13)
           .fillColor(isReactivated ? '#34d399' : '#fb7185')
           .text(
-            isReactivated ? 'ACTIVE (REACTIVATED)' : 'EXPIRED (DEACTIVATED)',
+            isReactivated ? 'ACTIVE (REACTIVATED)' : 'INACTIVE (DEACTIVATED)',
             left + 140,
             y + 16,
             { width: pageWidth - 156, align: 'right' }
