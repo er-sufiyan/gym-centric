@@ -28,6 +28,19 @@ function formatDisplayDate(date) {
     .replace(/ /g, '-');
 }
 
+/**
+ * Send a raw binary PDF buffer with headers hardened for serverless/CDN proxies.
+ */
+function sendPdfBufferResponse(res, pdfBuffer, fileName) {
+  const safeName = String(fileName || 'document.pdf').replace(/"/g, '');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+  res.setHeader('Content-Length', pdfBuffer.length);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+  return res.status(200).end(pdfBuffer);
+}
+
 function calcDaysLeft(targetDate) {
   if (!targetDate) return 0;
   const diff = new Date(targetDate).getTime() - Date.now();
@@ -1935,14 +1948,11 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'gym';
 
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      isDaily
-        ? `attachment; filename="attendance-${safeGymSlug}-${requestedDate}.pdf"`
-        : `attachment; filename="attendance-${safeGymSlug}-${calendarMonth.monthStartKey}-to-${calendarMonth.monthEndKey}.pdf"`
-    );
-    return res.send(pdfBuffer);
+    const fileName = isDaily
+      ? `attendance-${safeGymSlug}-${requestedDate}.pdf`
+      : `attendance-${safeGymSlug}-${calendarMonth.monthStartKey}-to-${calendarMonth.monthEndKey}.pdf`;
+
+    return sendPdfBufferResponse(res, pdfBuffer, fileName);
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -2139,14 +2149,7 @@ exports.downloadReceiptPdf = async (req, res) => {
     };
 
     const pdfBuffer = await generateReceiptPdf(receiptData);
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="Receipt-${receiptData.receiptNo}.pdf"`
-    );
-    res.setHeader('Content-Length', pdfBuffer.length);
-    return res.send(pdfBuffer);
+    return sendPdfBufferResponse(res, pdfBuffer, `Receipt-${receiptData.receiptNo}.pdf`);
   } catch (error) {
     console.error('[Receipt PDF Error]:', error);
     return res.status(500).json({ success: false, message: error.message });
@@ -2200,13 +2203,7 @@ exports.generateReceiptPdfFromBody = async (req, res) => {
       type: type || 'MEMBER'
     });
 
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="Receipt-${receiptNo}.pdf"`
-    );
-    res.setHeader('Content-Length', pdfBuffer.length);
-    return res.send(pdfBuffer);
+    return sendPdfBufferResponse(res, pdfBuffer, `Receipt-${receiptNo}.pdf`);
   } catch (error) {
     console.error('[Receipt PDF Generate Error]:', error);
     return res.status(500).json({ success: false, message: error.message });

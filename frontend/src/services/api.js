@@ -160,6 +160,31 @@ export const apiRegenerateAttendanceQr = (gymId) =>
 /**
  * Download the current calendar-month (or specific date YYYY-MM-DD) Attendance History PDF for owner offline records.
  */
+/**
+ * Validate that a download response actually returned a PDF payload rather than
+ * an HTML/JSON fallback error page, and normalize the filename with `.pdf`.
+ */
+async function extractValidatedPdfBlob(res, fallbackFileName = 'document.pdf') {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/pdf')) {
+    throw new Error('Server did not return a valid PDF document. Please refresh or redeploy the app.');
+  }
+  const contentDisposition = res.headers.get('content-disposition') || '';
+  const match = contentDisposition.match(/filename="?([^";\n]+)"?/i);
+  const rawName = (match?.[1] || fallbackFileName).trim();
+  const fileName = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
+  const buffer = await res.arrayBuffer();
+  const headerBytes = new Uint8Array(buffer.slice(0, 4));
+  const signature = String.fromCharCode(...headerBytes);
+  if (signature !== '%PDF') {
+    throw new Error('Downloaded file was not a valid PDF binary.');
+  }
+  return {
+    blob: new Blob([buffer], { type: 'application/pdf' }),
+    fileName
+  };
+}
+
 export async function downloadMonthlyAttendancePdf(gymId, dateKey = '') {
   const token = getActiveAuthToken();
   const qs = dateKey ? `?date=${encodeURIComponent(dateKey)}` : '';
@@ -172,10 +197,10 @@ export async function downloadMonthlyAttendancePdf(gymId, dateKey = '') {
     const errData = await res.json().catch(() => ({}));
     throw new Error(errData.message || `Attendance PDF download failed (${res.status})`);
   }
-  const contentDisposition = res.headers.get('content-disposition') || '';
-  const match = contentDisposition.match(/filename="?([^"]+)"?/i);
-  const fileName = match?.[1] || 'monthly-attendance.pdf';
-  const blob = await res.blob();
+  const { blob, fileName } = await extractValidatedPdfBlob(
+    res,
+    `attendance-${dateKey || 'month'}.pdf`
+  );
   return {
     blobUrl: URL.createObjectURL(blob),
     fileName
@@ -221,7 +246,7 @@ export async function downloadReceiptPdf(gymId, paymentId) {
     const errData = await res.json().catch(() => ({}));
     throw new Error(errData.message || `PDF download failed (${res.status})`);
   }
-  const blob = await res.blob();
+  const { blob } = await extractValidatedPdfBlob(res, 'Receipt.pdf');
   return URL.createObjectURL(blob);
 }
 
@@ -242,7 +267,8 @@ export async function fetchReceiptPdfBlob(gymId, receiptData) {
     const errData = await res.json().catch(() => ({}));
     throw new Error(errData.message || `PDF generation failed (${res.status})`);
   }
-  return await res.blob();
+  const { blob } = await extractValidatedPdfBlob(res, 'Receipt.pdf');
+  return blob;
 }
 
 /**

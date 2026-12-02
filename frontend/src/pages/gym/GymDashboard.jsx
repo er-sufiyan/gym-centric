@@ -2307,9 +2307,9 @@ export default function GymDashboard({
                     type="button"
                     onClick={handleExportLedgerCsv}
                     className="px-3 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 inline-flex items-center gap-1.5 transition-colors"
-                    title="Export monthly fee ledger as CSV"
+                    title="Export monthly fee ledger as CSV spreadsheet (opens in Excel / Google Sheets)"
                   >
-                    <Download className="w-3.5 h-3.5" /> Export CSV
+                    <Download className="w-3.5 h-3.5" /> Export CSV (Excel)
                   </button>
                   <button
                     type="button"
