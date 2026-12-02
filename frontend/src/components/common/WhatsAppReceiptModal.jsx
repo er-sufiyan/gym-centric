@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Send, CheckCircle2, Copy, Receipt, MessageCircle, Sparkles, ShieldCheck, Download, Share2, Mail, Loader2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, Send, CheckCircle2, Copy, Receipt, MessageCircle, Sparkles, ShieldCheck, Download, Share2, Mail, Loader2, Clock } from 'lucide-react';
 import { fetchReceiptPdfBlob, generateReceiptPdfFromData, apiSendReceiptEmail } from '../../services/api';
 
 function sanitizePhoneForWa(phone) {
@@ -7,6 +7,26 @@ function sanitizePhoneForWa(phone) {
   if (!digits) return '';
   if (digits.length === 10) return `91${digits}`;
   return digits;
+}
+
+function getCurrentIstTimeInput() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(new Date());
+  return parts;
+}
+
+function formatTimeInput12h(hhmm = '') {
+  const match = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return hhmm || 'Now';
+  const h24 = Number(match[1]);
+  const m = match[2];
+  const suffix = h24 >= 12 ? 'pm' : 'am';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${m} ${suffix}`;
 }
 
 export default function WhatsAppReceiptModal({
@@ -24,17 +44,53 @@ export default function WhatsAppReceiptModal({
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailSuccess, setEmailSuccess] = useState('');
   const [pdfError, setPdfError] = useState('');
+  const [attendanceTime, setAttendanceTime] = useState(() => receipt?.customTime || getCurrentIstTimeInput());
+
+  useEffect(() => {
+    if (isOpen && receipt) {
+      setAttendanceTime(receipt.customTime || getCurrentIstTimeInput());
+      setPdfError('');
+      setEmailSuccess('');
+    }
+  }, [isOpen, receipt?.customTime, receipt?.rollNo, receipt?.type]);
 
   if (!isOpen || !receipt) return null;
 
   const isSaas = receipt.type === 'SAAS' || receipt.type === 'SAAS_WELCOME' || receipt.type === 'SAAS_ACTIVE_PLAN';
   const isWelcome = receipt.type === 'MEMBER_WELCOME' || receipt.type === 'SAAS_WELCOME';
   const isPlanSummary = receipt.type === 'SAAS_ACTIVE_PLAN';
+  const isAttendance = receipt.type === 'ATTENDANCE';
+  const isAttendanceCancel = receipt.type === 'ATTENDANCE_CANCEL';
   const receiptId = receipt.receiptNo || receipt.invoiceNo || `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
   let messageLines = [];
 
-  if (receipt.type === 'SAAS_ACTIVE_PLAN') {
+  if (isAttendanceCancel) {
+    messageLines = [
+      `⚠️ *Attendance Removed — ${receipt.gymName}*`,
+      ``,
+      `Hi *${receipt.recipientName}* (#${receipt.rollNo}), an attendance entry marked by mistake has been removed from your record.`,
+      ``,
+      `⏰ *Removed Time:* ${receipt.removedTimeLabel || 'Today'} (${receipt.date})`,
+      receipt.shift ? `🏋️ *Shift:* ${receipt.shift}` : null,
+      ``,
+      `This update was made by your gym owner for accurate attendance history.`
+    ].filter((line) => line !== null);
+  } else if (isAttendance) {
+    const formattedTime = formatTimeInput12h(attendanceTime);
+    messageLines = [
+      `✅ *Attendance Marked — ${receipt.gymName}*`,
+      ``,
+      `Hi *${receipt.recipientName}* (#${receipt.rollNo}), your gym attendance has been marked.`,
+      ``,
+      `⏰ *Check-In Time:* ${formattedTime} (${receipt.date})`,
+      receipt.shift ? `🏋️ *Shift:* ${receipt.shift}` : null,
+      receipt.planName ? `📋 *Plan:* ${receipt.planName}${receipt.daysLeft > 0 ? ` (${receipt.daysLeft}d left)` : ''}` : null,
+      receipt.planDaysLabel ? `📅 *Plan Progress:* ${receipt.planDaysLabel}` : null,
+      ``,
+      `Have a great workout! 💪`
+    ].filter((line) => line !== null);
+  } else if (receipt.type === 'SAAS_ACTIVE_PLAN') {
     messageLines = [
       `📋 *GymCentric — Active SaaS Plan Details*`,
       ``,
@@ -252,10 +308,19 @@ export default function WhatsAppReceiptModal({
 
   const handleSendWhatsApp = async () => {
     setPdfError('');
+    if ((isAttendance || isAttendanceCancel) && (!waPhone || waPhone.length < 10)) {
+      setPdfError('Valid 10+ digit member WhatsApp phone number is required before updating attendance.');
+      return;
+    }
+    if (isAttendance && !attendanceTime) {
+      setPdfError('Please select the attendance check-in time first.');
+      return;
+    }
+
     if (onConfirmSend) {
       setIsSending(true);
       try {
-        await onConfirmSend();
+        await onConfirmSend(isAttendance ? attendanceTime : undefined);
       } catch (err) {
         setPdfError(err?.message || 'Could not complete save. Please check details and try again.');
         setIsSending(false);
@@ -264,10 +329,16 @@ export default function WhatsAppReceiptModal({
       setIsSending(false);
     }
 
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (waPhone.length >= 10) {
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    }
     if (onSent) {
       onSent(
-        isPlanSummary
+        isAttendanceCancel
+          ? `Attendance removed & WhatsApp notice sent to ${receipt.recipientName}.`
+          : isAttendance
+          ? `Attendance marked at ${formatTimeInput12h(attendanceTime)} & WhatsApp sent to ${receipt.recipientName}.`
+          : isPlanSummary
           ? `Active plan details sent via WhatsApp to ${receipt.recipientName} (${receipt.recipientPhone}).`
           : `${isWelcome ? 'WhatsApp welcome greeting' : 'WhatsApp receipt'} #${receiptId} sent to ${receipt.recipientName} (${receipt.recipientPhone}).`
       );
@@ -276,13 +347,15 @@ export default function WhatsAppReceiptModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
       <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
         {/* Top Bar */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              {isPlanSummary ? (
+              {isAttendance ? (
+                <Clock className="w-4 h-4" />
+              ) : isPlanSummary ? (
                 <ShieldCheck className="w-4 h-4" />
               ) : isWelcome ? (
                 <Sparkles className="w-4 h-4" />
@@ -292,14 +365,22 @@ export default function WhatsAppReceiptModal({
             </div>
             <div>
               <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
-                {isPlanSummary
+                {isAttendanceCancel
+                  ? 'Attendance Removal Notice'
+                  : isAttendance
+                  ? 'WhatsApp Attendance Confirmation'
+                  : isPlanSummary
                   ? 'Active Plan Summary'
                   : isWelcome
                   ? 'WhatsApp Welcome Greeting'
                   : 'WhatsApp Receipt'}
               </p>
               <h3 className="text-sm font-bold text-white">
-                {isPlanSummary
+                {isAttendanceCancel
+                  ? 'Send Removal Notice & Delete Entry'
+                  : isAttendance
+                  ? 'Choose Time & Send Attendance Message'
+                  : isPlanSummary
                   ? 'Send Active Plan Details on WhatsApp'
                   : receipt.type === 'SAAS_WELCOME'
                   ? 'Greet New Gym Owner on WhatsApp'
@@ -325,9 +406,22 @@ export default function WhatsAppReceiptModal({
           <div className="p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2 text-xs">
             <div className="flex items-center justify-between pb-2 border-b border-slate-800/80">
               <span className="flex items-center gap-1.5 font-bold text-cyan-300">
-                <Receipt className="w-3.5 h-3.5" /> {isPlanSummary ? receipt.gymName : `#${receiptId}`}
+                <Receipt className="w-3.5 h-3.5" />{' '}
+                {isAttendanceCancel
+                  ? `Cancel Entry • ${receipt.date}`
+                  : isAttendance
+                  ? `Attendance • ${receipt.date}`
+                  : isPlanSummary
+                  ? receipt.gymName
+                  : `#${receiptId}`}
               </span>
-              <span className="text-[11px] text-slate-400">{receipt.date || receipt.validUntil}</span>
+              <span className="text-[11px] text-slate-400">
+                {isAttendanceCancel
+                  ? receipt.removedTimeLabel
+                  : isAttendance
+                  ? formatTimeInput12h(attendanceTime)
+                  : receipt.date || receipt.validUntil}
+              </span>
             </div>
 
             <div className="flex items-center justify-between">
@@ -364,12 +458,26 @@ export default function WhatsAppReceiptModal({
               </div>
             )}
 
-            {!isPlanSummary && receipt.amount !== undefined && (
+            {!isPlanSummary && !isAttendance && !isAttendanceCancel && receipt.amount !== undefined && (
               <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
                 <span className="text-slate-300 font-bold">Amount Paid ({receipt.mode})</span>
                 <span className="text-base font-extrabold text-emerald-400">
                   ₹{Number(receipt.amount).toLocaleString()}
                 </span>
+              </div>
+            )}
+
+            {isAttendance && (
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
+                <label className="text-slate-300 font-bold flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-emerald-400" /> Choose Time (IST)
+                </label>
+                <input
+                  type="time"
+                  value={attendanceTime}
+                  onChange={(e) => setAttendanceTime(e.target.value)}
+                  className="bg-[#0b1418] border border-emerald-500/40 rounded-lg px-2.5 py-1 text-xs font-bold text-emerald-300 focus:outline-none focus:border-emerald-400"
+                />
               </div>
             )}
           </div>
@@ -392,7 +500,11 @@ export default function WhatsAppReceiptModal({
                 requireSendToSave ? 'text-amber-300' : 'text-emerald-300'
               }`}
             >
-              {requireSendToSave
+              {isAttendanceCancel && requireSendToSave
+                ? 'Mandatory WhatsApp notice: Click "Send on WhatsApp & Remove" to inform the member and delete this mistaken entry. Cancelling keeps it.'
+                : isAttendance && requireSendToSave
+                ? 'Mandatory WhatsApp check: Click "Send via WhatsApp & Mark" to save attendance. Cancelling will NOT mark attendance.'
+                : requireSendToSave
                 ? 'Review receipt before saving. Click "Send via WhatsApp" to send & complete save — closing will cancel without saving.'
                 : 'Receipt ready to send via WhatsApp or download as PDF.'}
             </span>
@@ -432,7 +544,7 @@ export default function WhatsAppReceiptModal({
 
           <div className="flex flex-wrap gap-2 pt-1">
             {/* Download, Share PDF, & Email Buttons */}
-            {!isPlanSummary && (
+            {!isPlanSummary && !isAttendance && !isAttendanceCancel && (
               <>
                 <button
                   type="button"
@@ -497,6 +609,10 @@ export default function WhatsAppReceiptModal({
               )}{' '}
               {isSending
                 ? 'Saving & Sending...'
+                : isAttendanceCancel
+                ? 'Send on WhatsApp & Remove'
+                : isAttendance
+                ? 'Send on WhatsApp & Mark'
                 : isPlanSummary
                 ? 'Send Active Plan'
                 : isWelcome

@@ -24,12 +24,12 @@ function generateMonthlyAttendancePdf(data = {}) {
       const left = 40;
       const right = doc.page.width - 40;
       const pageWidth = right - left;
-      const pageBottom = doc.page.height - 48;
+      const pageBottom = doc.page.height - 70;
 
       let pageNumber = 1;
 
       const drawFooter = () => {
-        const footerY = doc.page.height - 32;
+        const footerY = doc.page.height - 54;
         doc
           .moveTo(left, footerY - 6)
           .lineTo(right, footerY - 6)
@@ -42,10 +42,10 @@ function generateMonthlyAttendancePdf(data = {}) {
           .fontSize(7.5)
           .fillColor('#64748b')
           .text(
-            `${data.gymName || 'Gym'} • Owner Offline Attendance Archive (${data.monthStartLabel || ''} – ${data.monthEndLabel || ''})`,
+            `${data.gymName || 'Gym'} • Offline Attendance Record (${data.monthStartLabel || ''} – ${data.monthEndLabel || ''})`,
             left,
             footerY,
-            { width: pageWidth - 65 }
+            { width: pageWidth - 70, lineBreak: false, ellipsis: true }
           );
 
         doc
@@ -54,7 +54,8 @@ function generateMonthlyAttendancePdf(data = {}) {
           .fillColor('#475569')
           .text(`Page ${pageNumber}`, right - 60, footerY, {
             width: 60,
-            align: 'right'
+            align: 'right',
+            lineBreak: false
           });
       };
 
@@ -138,15 +139,15 @@ function generateMonthlyAttendancePdf(data = {}) {
 
       doc
         .font('Helvetica')
-        .fontSize(8)
+        .fontSize(7.6)
         .fillColor('#0369a1')
         .text(
           isDaily
-            ? `Daily Attendance Sheet for ${data.monthStartLabel || ''}. Member plan-cycle attendance remains separate. Generated: ${data.generatedAtLabel || ''}`
-            : `Owner monthly register runs 1st to month-end (resets next 1st). Member plan-cycle attendance remains separate. Generated: ${data.generatedAtLabel || ''}`,
+            ? `Single-day register for ${data.monthStartLabel || ''}. Member plan cycles stay separate. • Generated: ${data.generatedAtLabel || ''}`
+            : `Calendar month (${data.monthStartLabel || ''}–${data.monthEndLabel || ''}; resets next 1st). Plan cycles stay separate. • ${data.generatedAtLabel || ''}`,
           left + 10,
-          y + 9,
-          { width: pageWidth - 20 }
+          y + 10,
+          { width: pageWidth - 20, lineBreak: false, ellipsis: true }
         );
 
       // ── Summary KPI Cards ────────────────────────────────────
@@ -242,7 +243,7 @@ function generateMonthlyAttendancePdf(data = {}) {
       const drawMemberSummaryHeader = (startY) => {
         doc
           .font('Helvetica-Bold')
-          .fontSize(9.5)
+          .fontSize(10)
           .fillColor('#0f172a')
           .text(
             isDaily
@@ -252,84 +253,101 @@ function generateMonthlyAttendancePdf(data = {}) {
             startY
           );
 
-        const headerY = startY + 16;
-        doc.rect(left, headerY, pageWidth, 20).fill('#0f172a');
+        const headerY = startY + 18;
+        doc.roundedRect(left, headerY, pageWidth, 22, 4).fill('#0f172a');
         doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#e2e8f0');
-        doc.text('#', left + 6, headerY + 6, { width: 22 });
-        doc.text('Member Name', left + 30, headerY + 6, { width: 125 });
-        doc.text('Roll No', left + 160, headerY + 6, { width: 55 });
-        doc.text('Shift', left + 220, headerY + 6, { width: 55 });
-        doc.text('Plan', left + 280, headerY + 6, { width: 90 });
-        doc.text('Days', left + 375, headerY + 6, { width: 42, align: 'right' });
-        doc.text('Check-Ins', left + 422, headerY + 6, { width: 48, align: 'right' });
-        doc.text('Last Visit', left + 474, headerY + 6, { width: pageWidth - 480, align: 'right' });
-        return headerY + 20;
+        doc.text('#', left + 8, headerY + 7, { width: 20, lineBreak: false });
+        doc.text('Member Name', left + 30, headerY + 7, { width: 116, lineBreak: false });
+        doc.text('Roll No', left + 150, headerY + 7, { width: 48, lineBreak: false });
+        doc.text('Shift', left + 202, headerY + 7, { width: 52, lineBreak: false });
+        doc.text('Plan', left + 258, headerY + 7, { width: 86, lineBreak: false });
+        doc.text('Days', left + 346, headerY + 7, { width: 46, align: 'right', lineBreak: false });
+        doc.text('Check-Ins', left + 396, headerY + 7, { width: 46, align: 'right', lineBreak: false });
+        doc.text('Last Visit', left + 446, headerY + 7, { width: pageWidth - 454, align: 'right', lineBreak: false });
+        return headerY + 22;
       };
 
       const memberRows = Array.isArray(data.memberSummary) ? data.memberSummary : [];
-      y = ensureSpace(y, 64);
+      y = ensureSpace(y, 68);
       y = drawMemberSummaryHeader(y);
 
       if (memberRows.length === 0) {
         doc
-          .rect(left, y, pageWidth, 24)
+          .rect(left, y, pageWidth, 26)
           .fill('#f8fafc')
-          .strokeColor('#e2e8f0')
-          .lineWidth(0.5)
+          .strokeColor('#cbd5e1')
+          .lineWidth(0.6)
           .stroke();
         doc
           .font('Helvetica')
           .fontSize(8.5)
           .fillColor('#64748b')
-          .text('No granted member check-ins recorded during this calendar month.', left + 10, y + 7);
-        y += 32;
+          .text('No member attendance records found for this period.', left + 10, y + 8);
+        y += 34;
       } else {
         memberRows.forEach((m, index) => {
-          if (y + 20 > pageBottom) {
+          if (y + 22 > pageBottom) {
             y = startNewPage();
             y = drawMemberSummaryHeader(y);
           }
 
-          doc.rect(left, y, pageWidth, 19).fill(index % 2 === 0 ? '#ffffff' : '#f8fafc');
+          doc.rect(left, y, pageWidth, 22).fill(index % 2 === 0 ? '#ffffff' : '#f8fafc');
           doc
-            .moveTo(left, y + 19)
-            .lineTo(right, y + 19)
+            .rect(left, y, pageWidth, 22)
             .strokeColor('#e2e8f0')
-            .lineWidth(0.4)
+            .lineWidth(0.5)
             .stroke();
 
-          doc.font('Helvetica').fontSize(8).fillColor('#475569');
-          doc.text(String(index + 1), left + 6, y + 5, { width: 22 });
+          doc.font('Helvetica').fontSize(8).fillColor('#64748b');
+          doc.text(String(index + 1), left + 8, y + 7, { width: 20, lineBreak: false });
           doc
             .font('Helvetica-Bold')
             .fillColor('#0f172a')
-            .text(String(m.memberName || 'Member').slice(0, 24), left + 30, y + 5, { width: 125 });
+            .text(String(m.memberName || 'Member'), left + 30, y + 7, {
+              width: 114,
+              lineBreak: false,
+              ellipsis: true
+            });
           doc
             .font('Helvetica')
             .fillColor('#334155')
-            .text(`#${m.rollNo || '--'}`, left + 160, y + 5, { width: 55 });
-          doc.text(String(m.shift || '--'), left + 220, y + 5, { width: 55 });
-          doc.text(String(m.planName || '--').slice(0, 18), left + 280, y + 5, { width: 90 });
+            .text(`#${m.rollNo || '--'}`, left + 150, y + 7, {
+              width: 48,
+              lineBreak: false,
+              ellipsis: true
+            });
+          doc.text(String(m.shift || '--'), left + 202, y + 7, { width: 52, lineBreak: false });
+          doc.text(String(m.planName || '--'), left + 258, y + 7, {
+            width: 84,
+            lineBreak: false,
+            ellipsis: true
+          });
           doc
             .font('Helvetica-Bold')
             .fillColor(Number(m.daysPresent ?? 0) > 0 ? '#059669' : '#64748b')
-            .text(`${m.daysPresent ?? 0} ${Number(m.daysPresent ?? 0) === 1 ? 'Day' : 'Days'}`, left + 375, y + 5, {
-              width: 42,
-              align: 'right'
+            .text(`${m.daysPresent ?? 0} ${Number(m.daysPresent ?? 0) === 1 ? 'Day' : 'Days'}`, left + 346, y + 7, {
+              width: 46,
+              align: 'right',
+              lineBreak: false
             });
           doc
             .font('Helvetica-Bold')
             .fillColor('#0284c7')
-            .text(String(m.totalCheckIns ?? 0), left + 422, y + 5, { width: 48, align: 'right' });
+            .text(String(m.totalCheckIns ?? 0), left + 396, y + 7, {
+              width: 46,
+              align: 'right',
+              lineBreak: false
+            });
           doc
             .font('Helvetica')
             .fillColor('#475569')
-            .text(String(m.lastVisitLabel || '--'), left + 474, y + 5, {
-              width: pageWidth - 480,
-              align: 'right'
+            .text(String(m.lastVisitLabel || '--'), left + 446, y + 7, {
+              width: pageWidth - 454,
+              align: 'right',
+              lineBreak: false
             });
 
-          y += 19;
+          y += 22;
         });
         y += 16;
       }
@@ -340,7 +358,7 @@ function generateMonthlyAttendancePdf(data = {}) {
         const drawLogHeader = (startY) => {
           doc
             .font('Helvetica-Bold')
-            .fontSize(9.5)
+            .fontSize(10)
             .fillColor('#0f172a')
             .text(
               `2. Chronological Check-In Register (${logs.length} ${logs.length === 1 ? 'record' : 'records'})`,
@@ -348,76 +366,84 @@ function generateMonthlyAttendancePdf(data = {}) {
               startY
             );
 
-          const headerY = startY + 16;
-          doc.rect(left, headerY, pageWidth, 20).fill('#0f172a');
+          const headerY = startY + 18;
+          doc.roundedRect(left, headerY, pageWidth, 22, 4).fill('#0f172a');
           doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#e2e8f0');
-          doc.text('Date', left + 6, headerY + 6, { width: 78 });
-          doc.text('Time', left + 88, headerY + 6, { width: 54 });
-          doc.text('Member Name', left + 146, headerY + 6, { width: 120 });
-          doc.text('Roll', left + 270, headerY + 6, { width: 46 });
-          doc.text('Shift', left + 320, headerY + 6, { width: 52 });
-          doc.text('Source', left + 376, headerY + 6, { width: 66 });
-          doc.text('Status', left + 446, headerY + 6, { width: pageWidth - 452, align: 'right' });
-          return headerY + 20;
+          doc.text('Date', left + 8, headerY + 7, { width: 82, lineBreak: false });
+          doc.text('Time', left + 94, headerY + 7, { width: 50, lineBreak: false });
+          doc.text('Member Name', left + 148, headerY + 7, { width: 122, lineBreak: false });
+          doc.text('Roll', left + 274, headerY + 7, { width: 44, lineBreak: false });
+          doc.text('Shift', left + 322, headerY + 7, { width: 52, lineBreak: false });
+          doc.text('Source', left + 378, headerY + 7, { width: 66, lineBreak: false });
+          doc.text('Status', left + 448, headerY + 7, { width: pageWidth - 456, align: 'right', lineBreak: false });
+          return headerY + 22;
         };
 
-        y = ensureSpace(y, 64);
+        y = ensureSpace(y, 68);
         y = drawLogHeader(y);
 
         if (logs.length === 0) {
           doc
-            .rect(left, y, pageWidth, 24)
+            .rect(left, y, pageWidth, 26)
             .fill('#f8fafc')
-            .strokeColor('#e2e8f0')
-            .lineWidth(0.5)
+            .strokeColor('#cbd5e1')
+            .lineWidth(0.6)
             .stroke();
           doc
             .font('Helvetica')
             .fontSize(8.5)
             .fillColor('#64748b')
-            .text('No attendance scan records found for this date.', left + 10, y + 7);
+            .text('No attendance scan records found for this date.', left + 10, y + 8);
         } else {
           logs.forEach((log, index) => {
-            if (y + 19 > pageBottom) {
+            if (y + 21 > pageBottom) {
               y = startNewPage();
               y = drawLogHeader(y);
             }
 
             const isGranted = log.status === 'GRANTED';
-            doc.rect(left, y, pageWidth, 18).fill(index % 2 === 0 ? '#ffffff' : '#f8fafc');
+            doc.rect(left, y, pageWidth, 21).fill(index % 2 === 0 ? '#ffffff' : '#f8fafc');
             doc
-              .moveTo(left, y + 18)
-              .lineTo(right, y + 18)
+              .rect(left, y, pageWidth, 21)
               .strokeColor('#e2e8f0')
-              .lineWidth(0.4)
+              .lineWidth(0.5)
               .stroke();
 
             doc.font('Helvetica').fontSize(7.8).fillColor('#334155');
-            doc.text(`${log.dateLabel || log.dateKey || '--'} (${log.dayName || ''})`, left + 6, y + 5, {
-              width: 78
+            doc.text(`${log.dateLabel || log.dateKey || '--'} (${log.dayName || ''})`, left + 8, y + 7, {
+              width: 82,
+              lineBreak: false
             });
             doc
               .font('Helvetica-Bold')
               .fillColor('#0f172a')
-              .text(String(log.timeLabel || '--'), left + 88, y + 5, { width: 54 });
+              .text(String(log.timeLabel || '--'), left + 94, y + 7, { width: 50, lineBreak: false });
             doc
               .font('Helvetica-Bold')
-              .text(String(log.memberName || 'Member').slice(0, 23), left + 146, y + 5, { width: 120 });
+              .text(String(log.memberName || 'Member'), left + 148, y + 7, {
+                width: 120,
+                lineBreak: false,
+                ellipsis: true
+              });
             doc
               .font('Helvetica')
               .fillColor('#475569')
-              .text(`#${log.rollNo || '--'}`, left + 270, y + 5, { width: 46 });
-            doc.text(String(log.shift || '--'), left + 320, y + 5, { width: 52 });
-            doc.text(String(log.source || '--').replace(/_/g, ' '), left + 376, y + 5, { width: 66 });
+              .text(`#${log.rollNo || '--'}`, left + 274, y + 7, { width: 44, lineBreak: false });
+            doc.text(String(log.shift || '--'), left + 322, y + 7, { width: 52, lineBreak: false });
+            doc.text(String(log.source || '--').replace(/_/g, ' '), left + 378, y + 7, {
+              width: 66,
+              lineBreak: false
+            });
             doc
               .font('Helvetica-Bold')
               .fillColor(isGranted ? '#059669' : '#e11d48')
-              .text(String(log.status || '--'), left + 446, y + 5, {
-                width: pageWidth - 452,
-                align: 'right'
+              .text(String(log.status || '--'), left + 448, y + 7, {
+                width: pageWidth - 456,
+                align: 'right',
+                lineBreak: false
               });
 
-            y += 18;
+            y += 21;
           });
         }
       }

@@ -161,6 +161,129 @@ class WhatsAppService {
 
     return { success: true, mode: 'DEVELOPMENT_SIMULATION', milestone: resolvedMilestone };
   }
+
+  /**
+   * Shared helper to dispatch a text WhatsApp message (Cloud API when configured, simulation otherwise)
+   */
+  async _dispatchAttendanceText(formattedPhone, text, logLabel) {
+    console.log(`[WhatsApp ${logLabel}]: To ${formattedPhone}`);
+
+    if (process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) {
+      try {
+        const url = `${process.env.WHATSAPP_API_URL || 'https://graph.facebook.com/v21.0'}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
+        await axios.post(
+          url,
+          {
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: formattedPhone,
+            type: 'text',
+            text: { body: text }
+          },
+          {
+            headers: {
+              Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
+              'Content-Type': 'application/json'
+            }
+          }
+        );
+        return { success: true, mode: 'API_DISPATCH' };
+      } catch (err) {
+        const metaError = err.response?.data?.error?.message || err.response?.data || err.message;
+        console.error(`[WhatsApp ${logLabel} API Error]:`, metaError);
+        return {
+          success: false,
+          mode: 'API_ERROR',
+          error: typeof metaError === 'string' ? metaError : JSON.stringify(metaError)
+        };
+      }
+    }
+
+    return { success: true, mode: 'DEVELOPMENT_SIMULATION' };
+  }
+
+  /**
+   * Send Attendance Confirmation Message to Gym Member on WhatsApp
+   */
+  async sendAttendanceConfirmation({
+    phone,
+    gymName,
+    memberName,
+    rollNo,
+    shift,
+    planName,
+    timeLabel,
+    dateLabel,
+    daysLeft,
+    shiftWarning = ''
+  }) {
+    const formattedPhone = this.formatPhone(phone);
+    if (!formattedPhone || formattedPhone.length < 10) {
+      return {
+        success: false,
+        mode: 'INVALID_PHONE',
+        error: 'Member must have a valid 10+ digit WhatsApp phone number before marking attendance.'
+      };
+    }
+
+    const lines = [
+      `✅ *Attendance Marked — ${gymName || 'GymCentric'}*`,
+      ``,
+      `Hi *${memberName}* (#${rollNo}), your gym attendance has been marked.`,
+      ``,
+      `⏰ *Time:* ${timeLabel} (${dateLabel})`,
+      `🏋️ *Shift:* ${shift || 'MORNING'}`,
+      planName ? `📋 *Plan:* ${planName}${Number(daysLeft) > 0 ? ` (${daysLeft}d left)` : ''}` : null,
+      shiftWarning ? `⚠️ *Note:* ${shiftWarning}` : null,
+      ``,
+      `Have a great workout! 💪`
+    ].filter(Boolean);
+
+    return this._dispatchAttendanceText(
+      formattedPhone,
+      lines.join('\n'),
+      `Attendance (${memberName} #${rollNo} at ${timeLabel})`
+    );
+  }
+
+  /**
+   * Send Attendance Removal / Mistake Correction Notice to Gym Member on WhatsApp
+   */
+  async sendAttendanceCancellation({
+    phone,
+    gymName,
+    memberName,
+    rollNo,
+    shift,
+    timeLabel,
+    dateLabel
+  }) {
+    const formattedPhone = this.formatPhone(phone);
+    if (!formattedPhone || formattedPhone.length < 10) {
+      return {
+        success: false,
+        mode: 'INVALID_PHONE',
+        error: 'Member must have a valid 10+ digit WhatsApp phone number to send cancellation notice.'
+      };
+    }
+
+    const lines = [
+      `⚠️ *Attendance Removed — ${gymName || 'GymCentric'}*`,
+      ``,
+      `Hi *${memberName}* (#${rollNo}), an attendance entry marked by mistake has been removed from your record.`,
+      ``,
+      `⏰ *Removed Time:* ${timeLabel} (${dateLabel})`,
+      shift ? `🏋️ *Shift:* ${shift}` : null,
+      ``,
+      `This update was made by your gym owner for accurate attendance history.`
+    ].filter(Boolean);
+
+    return this._dispatchAttendanceText(
+      formattedPhone,
+      lines.join('\n'),
+      `Attendance Cancellation (${memberName} #${rollNo} at ${timeLabel})`
+    );
+  }
 }
 
 module.exports = new WhatsAppService();

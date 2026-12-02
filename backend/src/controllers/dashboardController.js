@@ -1402,9 +1402,35 @@ async function fetchMemberAttendanceLogs(gymId, memberId) {
   return docs.map(serializeAttendance);
 }
 
-async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_SCAN' }) {
-  const now = new Date();
-  const dateKey = getIstDateKey(now);
+function resolveCheckInDateTime(customTime = '') {
+  const realNow = new Date();
+  const dateKey = getIstDateKey(realNow);
+  const match = String(customTime || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) {
+    return { checkInAt: realNow, dateKey, usedCustomTime: false };
+  }
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return { checkInAt: realNow, dateKey, usedCustomTime: false };
+  }
+  const isoStr = `${dateKey}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+05:30`;
+  const parsed = new Date(isoStr);
+  if (Number.isNaN(parsed.getTime())) {
+    return { checkInAt: realNow, dateKey, usedCustomTime: false };
+  }
+  return { checkInAt: parsed, dateKey, usedCustomTime: true };
+}
+
+async function processMemberAttendanceCheckIn({
+  gymId,
+  gymName = 'GymCentric',
+  member,
+  source = 'OWNER_SCAN',
+  customTime = '',
+  whatsappConfirmed = false
+}) {
+  const { checkInAt: now, dateKey } = resolveCheckInDateTime(source === 'MOBILE_QR' ? '' : customTime);
   const daysLeft = calcDaysLeft(member.expiryDate);
   const isExpiredByDate = daysLeft <= 0;
 
@@ -1437,14 +1463,15 @@ async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_S
     };
   }
 
-  // Prevent accidental double-tap / duplicate desk scan / repeated click within 10 minutes
-  const tenMinutesAgo = new Date(now.getTime() - 10 * 60 * 1000);
+  // Prevent accidental double-tap / duplicate desk scan within 10 minutes around the check-in timestamp
+  const windowStart = new Date(now.getTime() - 10 * 60 * 1000);
+  const windowEnd = new Date(now.getTime() + 10 * 60 * 1000);
   const recentRecord = await Attendance.findOne({
     gymId,
     memberId: member._id,
     dateKey,
     status: 'GRANTED',
-    checkedInAt: { $gte: tenMinutesAgo }
+    checkedInAt: { $gte: windowStart, $lte: windowEnd }
   }).sort({ checkedInAt: -1 });
 
   if (recentRecord) {
@@ -1457,11 +1484,44 @@ async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_S
     };
   }
 
-  member.totalCheckIns = (member.totalCheckIns || 0) + 1;
-  member.lastInteractionDate = now;
-  await member.save();
-
   const { shiftMismatch, shiftWarning } = evaluateShiftWindow(member.shift || 'MORNING', now);
+
+  // When owner marks attendance manually or at desk, WhatsApp message MUST be confirmed/sent before saving
+  if (source !== 'MOBILE_QR') {
+    if (!whatsappConfirmed) {
+      return {
+        access: 'BLOCKED',
+        statusCode: 400,
+        error: 'Attendance not marked: Please preview and send the WhatsApp attendance message first.'
+      };
+    }
+
+    const whatsappService = require('../services/whatsappService');
+    const waRes = await whatsappService.sendAttendanceConfirmation({
+      phone: member.phone,
+      gymName,
+      memberName: member.name,
+      rollNo: member.rollNo,
+      shift: member.shift || 'MORNING',
+      planName: member.planName || '',
+      timeLabel: formatAttendanceTime(now),
+      dateLabel: formatDisplayDate(now),
+      daysLeft,
+      shiftWarning
+    });
+
+    if (!waRes.success) {
+      return {
+        access: 'BLOCKED',
+        statusCode: waRes.mode === 'INVALID_PHONE' ? 400 : 502,
+        error: `Attendance not marked: WhatsApp message failed (${waRes.error || 'Dispatch failed'}).`
+      };
+    }
+  }
+
+  member.totalCheckIns = (member.totalCheckIns || 0) + 1;
+  member.lastInteractionDate = new Date();
+  await member.save();
 
   const record = await Attendance.create({
     gymId,
@@ -1497,9 +1557,16 @@ async function processMemberAttendanceCheckIn({ gymId, member, source = 'OWNER_S
 exports.recordMemberCheckIn = async (req, res) => {
   try {
     const { gymId } = req.params;
-    const { qrCode = '', memberId = '', rollNo = '', source = 'OWNER_SCAN' } = req.body || {};
+    const {
+      qrCode = '',
+      memberId = '',
+      rollNo = '',
+      source = 'OWNER_SCAN',
+      customTime = '',
+      whatsappConfirmed = false
+    } = req.body || {};
 
-    const gym = await Gym.findById(gymId).select('saasPlan');
+    const gym = await Gym.findById(gymId).select('saasPlan gymName');
     if (!gym) {
       return res.status(404).json({ success: false, message: 'Gym not found' });
     }
@@ -1533,7 +1600,22 @@ exports.recordMemberCheckIn = async (req, res) => {
     }
 
     const safeSource = ['OWNER_SCAN', 'MANUAL'].includes(source) ? source : 'OWNER_SCAN';
-    const result = await processMemberAttendanceCheckIn({ gymId, member, source: safeSource });
+    const result = await processMemberAttendanceCheckIn({
+      gymId,
+      gymName: gym.gymName || 'GymCentric',
+      member,
+      source: safeSource,
+      customTime,
+      whatsappConfirmed: Boolean(whatsappConfirmed)
+    });
+
+    if (result.access === 'BLOCKED') {
+      return res.status(result.statusCode || 400).json({
+        success: false,
+        message: result.error || 'Attendance could not be marked without WhatsApp notification.'
+      });
+    }
+
     const [memberLogs, planDurationLookup] = await Promise.all([
       fetchMemberAttendanceLogs(gymId, result.member._id),
       getGymPlanDurationLookup(gymId)
@@ -1619,6 +1701,111 @@ exports.getGymAttendance = async (req, res) => {
       hourlyStats,
       peakHour,
       logs: docs.map(serializeAttendance)
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * DELETE /api/dashboard/gyms/:gymId/attendance/:attendanceId
+ * Removes a mistakenly marked attendance record after WhatsApp cancellation confirmation (PRO+)
+ */
+exports.deleteMemberAttendanceRecord = async (req, res) => {
+  try {
+    const { gymId, attendanceId } = req.params;
+    const whatsappConfirmed = Boolean(req.body?.whatsappConfirmed || req.query?.whatsappConfirmed === 'true');
+
+    const gym = await Gym.findById(gymId).select('saasPlan gymName');
+    if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({
+        success: false,
+        message: 'Attendance management is available on the PRO+ plan.'
+      });
+    }
+
+    if (!whatsappConfirmed) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please confirm sending the WhatsApp removal notice to the member before deleting attendance.'
+      });
+    }
+
+    const record = await Attendance.findOne({ _id: attendanceId, gymId });
+    if (!record) {
+      return res.status(404).json({ success: false, message: 'Attendance record not found.' });
+    }
+
+    const member = await Member.findOne({ _id: record.memberId, gymId });
+    const targetPhone = member?.phone || record.phone || '';
+    const timeLabel = formatAttendanceTime(record.checkedInAt);
+    const dateLabel = formatDisplayDate(record.checkedInAt);
+
+    if (record.status === 'GRANTED') {
+      const whatsappService = require('../services/whatsappService');
+      const waRes = await whatsappService.sendAttendanceCancellation({
+        phone: targetPhone,
+        gymName: gym.gymName || 'GymCentric',
+        memberName: member?.name || record.memberName,
+        rollNo: member?.rollNo || record.rollNo,
+        shift: member?.shift || record.shift || 'MORNING',
+        timeLabel,
+        dateLabel
+      });
+
+      if (!waRes.success) {
+        return res.status(waRes.mode === 'INVALID_PHONE' ? 400 : 502).json({
+          success: false,
+          message: `Attendance not removed: WhatsApp message failed (${waRes.error || 'Dispatch failed'}).`
+        });
+      }
+    }
+
+    await Attendance.deleteOne({ _id: record._id, gymId });
+
+    if (member && record.status === 'GRANTED') {
+      member.totalCheckIns = Math.max(0, (member.totalCheckIns || 0) - 1);
+      await member.save();
+    }
+
+    AuditLog.create({
+      gymId,
+      actorRole: req.gym?.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'GYM_OWNER',
+      action: 'ATTENDANCE_REMOVED',
+      memberId: String(record.memberId),
+      memberName: member?.name || record.memberName,
+      rollNo: member?.rollNo || record.rollNo,
+      details: `Removed ${record.status} check-in from ${dateLabel} (${timeLabel}) & notified member via WhatsApp`
+    }).catch(() => {});
+
+    const calendarMonth = getIstCalendarMonthRange();
+    const [todayGrantedCount, monthlyGrantedDocs, memberLogs, planDurationLookup] = await Promise.all([
+      Attendance.countDocuments({
+        gymId,
+        dateKey: calendarMonth.todayKey,
+        status: 'GRANTED'
+      }),
+      Attendance.find({
+        gymId,
+        dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey },
+        status: 'GRANTED'
+      })
+        .select('checkedInAt shift')
+        .limit(5000),
+      member ? fetchMemberAttendanceLogs(gymId, member._id) : Promise.resolve([]),
+      getGymPlanDurationLookup(gymId)
+    ]);
+
+    const { hourlyStats, peakHour } = buildHourlyRushStats(monthlyGrantedDocs);
+
+    return res.status(200).json({
+      success: true,
+      deletedAttendanceId: String(record._id),
+      todayGrantedCount,
+      hourlyStats,
+      peakHour,
+      member: member ? serializeMember(member, memberLogs, planDurationLookup) : null
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

@@ -20,7 +20,8 @@ import {
   VolumeX,
   Maximize2,
   Minimize2,
-  BarChart3
+  BarChart3,
+  Trash2
 } from 'lucide-react';
 import MemberAvatar from '../common/MemberAvatar';
 import MonthlyResetBanner from '../common/MonthlyResetBanner';
@@ -29,12 +30,20 @@ import { buildAbsentFollowUpUrl } from '../../utils/whatsapp';
 import {
   apiGetGymAttendance,
   apiRegenerateAttendanceQr,
-  apiMemberCheckIn,
   downloadMonthlyAttendancePdf
 } from '../../services/api';
 
 function getTodayDateKey() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function getCurrentIstTimeInput() {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(new Date());
 }
 
 function playAttendanceChime(kind = 'GRANTED') {
@@ -163,10 +172,13 @@ export default function AttendanceSection({
   setMembers,
   dbConnected = false,
   onOpenDeskScanner,
+  onRequestAttendanceMark,
+  onRemoveAttendance,
   onSelectMember,
   onRenewMember,
   lastDeskScan,
   clearedMemberSignal,
+  removedAttendanceSignal,
   showToast,
   onCountChange,
   onTodayAttendanceSync
@@ -176,7 +188,6 @@ export default function AttendanceSection({
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'GRANTED' | 'DENIED'
   const [searchText, setSearchText] = useState('');
-  const [markingMemberId, setMarkingMemberId] = useState('');
   const [qrToken, setQrToken] = useState(() => gymProfile?.attendanceQrToken || '');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [confirmResetQr, setConfirmResetQr] = useState(false);
@@ -185,7 +196,7 @@ export default function AttendanceSection({
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [manualRoll, setManualRoll] = useState('');
-  const [isMarkingManual, setIsMarkingManual] = useState(false);
+  const [manualTime, setManualTime] = useState(getCurrentIstTimeInput);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isDownloadingDailyPdf, setIsDownloadingDailyPdf] = useState(false);
   const [calendarMonthMeta, setCalendarMonthMeta] = useState(null);
@@ -330,6 +341,18 @@ export default function AttendanceSection({
     });
   }, [clearedMemberSignal, onCountChange]);
 
+  // Remove mistakenly marked log immediately once WhatsApp cancellation confirmation finishes
+  useEffect(() => {
+    if (!removedAttendanceSignal?.id) return;
+    setLogs((prev) => prev.filter((item) => item.id !== removedAttendanceSignal.id));
+    if (Array.isArray(removedAttendanceSignal.hourlyStats)) {
+      setHourlyStats(removedAttendanceSignal.hourlyStats);
+    }
+    if (removedAttendanceSignal.peakHour !== undefined) {
+      setPeakHour(removedAttendanceSignal.peakHour || null);
+    }
+  }, [removedAttendanceSignal]);
+
   useEffect(() => {
     let active = true;
     if (!attendanceUrl) {
@@ -386,73 +409,33 @@ export default function AttendanceSection({
     }
   };
 
-  const applyAttendanceCheckInResult = (res, fallbackLabel = '') => {
-    if (res.member) {
-      setMembers?.((prev) => prev.map((m) => (m.id === res.member.id ? res.member : m)));
-    }
-    if (
-      res.attendanceRecord &&
-      (selectedDate === 'ALL' || res.attendanceRecord.dateKey === selectedDate)
-    ) {
-      setLogs((prev) =>
-        prev.some((item) => item.id === res.attendanceRecord.id)
-          ? prev
-          : [res.attendanceRecord, ...prev]
-      );
-    }
-    if (res.access === 'GRANTED' && !res.alreadyMarked) {
-      onCountChange?.((prev) => (typeof prev === 'number' ? prev + 1 : 1));
-    }
-    if (soundEnabled && !res.alreadyMarked) {
-      playAttendanceChime(
-        res.access === 'DENIED' ? 'DENIED' : res.shiftMismatch ? 'WARN' : 'GRANTED'
-      );
-    }
-    const label = res.member ? `${res.member.name} (#${res.member.rollNo})` : fallbackLabel;
-    showToast?.(
-      res.alreadyMarked
-        ? `${label} already checked in at ${res.attendanceRecord?.timeLabel || 'recently'}.`
-        : res.access === 'DENIED'
-        ? `Access denied for ${label}: ${res.reason}.`
-        : res.shiftMismatch && res.shiftWarning
-        ? `Check-in saved for ${label} • Note: ${res.shiftWarning}`
-        : `Attendance saved for ${label} at ${res.attendanceRecord?.timeLabel}.`
-    );
-  };
-
-  const handleManualMark = async (e) => {
+  const handleManualMark = (e) => {
     e.preventDefault();
     const cleaned = manualRoll.trim().replace(/^#/, '');
-    if (!cleaned || !gymProfile?.id || !dbConnected) return;
-    setIsMarkingManual(true);
-    try {
-      const res = await apiMemberCheckIn(gymProfile.id, {
-        rollNo: cleaned,
-        source: 'MANUAL'
+    if (!cleaned) return;
+    const matched = members.find(
+      (m) => String(m.rollNo || '').trim().toLowerCase() === cleaned.toLowerCase()
+    );
+    if (!matched) {
+      showToast?.(`No member found for Roll No. #${cleaned}`);
+      return;
+    }
+    if (onRequestAttendanceMark) {
+      onRequestAttendanceMark(matched, {
+        source: 'MANUAL',
+        customTime: manualTime,
+        onSuccess: () => setManualRoll('')
       });
-      applyAttendanceCheckInResult(res, `#${cleaned}`);
-      setManualRoll('');
-    } catch (err) {
-      showToast?.(err?.message || `No member found for Roll No. #${cleaned}`);
-    } finally {
-      setIsMarkingManual(false);
     }
   };
 
-  const handleQuickMarkAbsentMember = async (member) => {
-    if (!member?.id || !gymProfile?.id || !dbConnected) return;
-    setMarkingMemberId(member.id);
-    try {
-      const res = await apiMemberCheckIn(gymProfile.id, {
-        memberId: member.id,
-        rollNo: member.rollNo,
-        source: 'MANUAL'
+  const handleQuickMarkAbsentMember = (member) => {
+    if (!member?.id) return;
+    if (onRequestAttendanceMark) {
+      onRequestAttendanceMark(member, {
+        source: 'MANUAL',
+        customTime: manualTime
       });
-      applyAttendanceCheckInResult(res, `${member.name} (#${member.rollNo})`);
-    } catch (err) {
-      showToast?.(err?.message || `Failed to mark attendance for ${member.name}.`);
-    } finally {
-      setMarkingMemberId('');
     }
   };
 
@@ -700,22 +683,28 @@ export default function AttendanceSection({
 
           <form onSubmit={handleManualMark} className="space-y-2">
             <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-              Quick Desk Check-In (Roll No.)
+              Quick Desk Check-In (Roll No. + Choose Time)
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <input
                 type="text"
-                placeholder="Enter Roll No. (e.g. 101)"
+                placeholder="Roll No. (e.g. 101)"
                 value={manualRoll}
                 onChange={(e) => setManualRoll(e.target.value)}
-                className="flex-1 bg-[#060b0e] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                className="flex-1 min-w-[110px] bg-[#060b0e] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                type="time"
+                value={manualTime}
+                onChange={(e) => setManualTime(e.target.value)}
+                className="bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-2 text-xs font-semibold text-emerald-300 focus:outline-none focus:border-emerald-500"
+                title="Choose check-in time"
               />
               <button
                 type="submit"
-                disabled={!dbConnected || isMarkingManual}
-                className="px-3.5 py-2 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-[#060b0e] font-extrabold rounded-xl text-xs inline-flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-cyan-400 hover:bg-cyan-300 text-[#060b0e] font-extrabold rounded-xl text-xs inline-flex items-center gap-1.5"
               >
-                <UserCheck className="w-3.5 h-3.5" /> {isMarkingManual ? '...' : 'Mark'}
+                <UserCheck className="w-3.5 h-3.5" /> Mark
               </button>
               <button
                 type="button"
@@ -726,6 +715,9 @@ export default function AttendanceSection({
                 <Camera className="w-3.5 h-3.5 text-cyan-400" />
               </button>
             </div>
+            <p className="text-[10px] text-slate-500">
+              WhatsApp attendance confirmation opens before saving — cancelling does not mark attendance.
+            </p>
           </form>
         </div>
       </div>
@@ -1127,12 +1119,11 @@ export default function AttendanceSection({
                             )}
                             <button
                               type="button"
-                              disabled={!dbConnected || markingMemberId === m.id}
                               onClick={() => handleQuickMarkAbsentMember(m)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#060b0e] font-extrabold text-[11px]"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold text-[11px]"
                             >
                               <UserCheck className="w-3.5 h-3.5" />
-                              {markingMemberId === m.id ? 'Saving...' : 'Mark Present'}
+                              Mark Present
                             </button>
                           </div>
                         </td>
@@ -1333,17 +1324,32 @@ export default function AttendanceSection({
                         </span>
                       </td>
                       <td className="py-3.5 px-6 text-right">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            log.status === 'GRANTED'
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-rose-500/20 text-rose-400'
-                          }`}
-                        >
-                          {log.status}
-                        </span>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              log.status === 'GRANTED'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-rose-500/20 text-rose-400'
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                          {log.status === 'GRANTED' && onRemoveAttendance && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRemoveAttendance(log, memberObj);
+                              }}
+                              className="p-1.5 rounded-lg bg-[#060b0e] hover:bg-rose-500/15 border border-slate-800 hover:border-rose-500/35 text-slate-400 hover:text-rose-300 transition-colors"
+                              title="Remove mistakenly marked attendance & send WhatsApp notice"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                         {log.shiftMismatch && (
-                          <p className="text-[10px] text-amber-300 font-semibold mt-0.5 inline-flex items-center justify-end gap-1">
+                          <p className="text-[10px] text-amber-300 font-semibold mt-0.5 flex items-center justify-end gap-1">
                             <AlertTriangle className="w-3 h-3" /> Wrong shift slot
                           </p>
                         )}
@@ -1423,20 +1429,26 @@ export default function AttendanceSection({
                 </p>
               </div>
 
-              <form onSubmit={handleManualMark} className="w-full max-w-sm flex gap-2">
+              <form onSubmit={handleManualMark} className="w-full max-w-md flex flex-wrap sm:flex-nowrap gap-2">
                 <input
                   type="text"
-                  placeholder="Quick Roll No. (e.g. 101)"
+                  placeholder="Roll No. (e.g. 101)"
                   value={manualRoll}
                   onChange={(e) => setManualRoll(e.target.value)}
-                  className="flex-1 bg-[#060b0e] border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  className="flex-1 min-w-[120px] bg-[#060b0e] border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="time"
+                  value={manualTime}
+                  onChange={(e) => setManualTime(e.target.value)}
+                  className="bg-[#060b0e] border border-slate-700 rounded-xl px-3 py-2.5 text-xs font-bold text-emerald-300 focus:outline-none focus:border-emerald-500"
+                  title="Choose check-in time"
                 />
                 <button
                   type="submit"
-                  disabled={!dbConnected || isMarkingManual}
                   className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold rounded-xl text-xs"
                 >
-                  {isMarkingManual ? '...' : 'Mark'}
+                  Mark
                 </button>
                 <button
                   type="button"
@@ -1502,17 +1514,29 @@ export default function AttendanceSection({
                           </div>
                         </div>
 
-                        <div className="text-right flex-shrink-0">
-                          <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
-                              log.status === 'GRANTED'
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-rose-500/20 text-rose-400'
-                            }`}
-                          >
-                            {log.status}
-                          </span>
-                          <p className="text-xs font-bold text-slate-300 mt-1">{log.timeLabel}</p>
+                        <div className="text-right flex-shrink-0 flex items-center gap-2">
+                          <div>
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                log.status === 'GRANTED'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-rose-500/20 text-rose-400'
+                              }`}
+                            >
+                              {log.status}
+                            </span>
+                            <p className="text-xs font-bold text-slate-300 mt-1">{log.timeLabel}</p>
+                          </div>
+                          {log.status === 'GRANTED' && onRemoveAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveAttendance(log, mObj)}
+                              className="p-2 rounded-xl bg-[#060b0e] hover:bg-rose-500/15 border border-slate-800 hover:border-rose-500/35 text-slate-400 hover:text-rose-300 transition-colors"
+                              title="Remove mistakenly marked attendance & notify member on WhatsApp"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

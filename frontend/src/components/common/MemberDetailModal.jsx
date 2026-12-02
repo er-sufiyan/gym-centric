@@ -45,6 +45,7 @@ export default function MemberDetailModal({
   gymName = 'GymCentric',
   showAttendanceStatus = false,
   onMarkAttendance,
+  onRemoveAttendance,
   isMarkingAttendance = false
 }) {
   const [expandedMonthIdx, setExpandedMonthIdx] = useState(null);
@@ -308,6 +309,16 @@ export default function MemberDetailModal({
                                 : entry.source === 'MANUAL'
                                 ? 'Manual'
                                 : 'Desk Scan'}
+                              {onRemoveAttendance && entry.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRemoveAttendance(entry, member)}
+                                  className="ml-1 text-rose-400 hover:text-rose-200 transition-colors"
+                                  title="Remove mistakenly marked attendance & notify member on WhatsApp"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
                             </span>
                           ))}
                         </div>

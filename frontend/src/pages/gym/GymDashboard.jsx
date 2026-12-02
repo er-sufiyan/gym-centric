@@ -53,6 +53,7 @@ import {
   apiMarkMemberReminderSent,
   apiGetAuditLogs,
   apiGetGymAttendance,
+  apiDeleteGymAttendance,
   apiMemberCheckIn,
   uploadMemberPhoto
 } from '../../services/api';
@@ -92,6 +93,7 @@ export default function GymDashboard({
   const [attendanceCount, setAttendanceCount] = useState(undefined);
   const [lastAttendanceScan, setLastAttendanceScan] = useState(null);
   const [clearedMemberSignal, setClearedMemberSignal] = useState(null);
+  const [removedAttendanceSignal, setRemovedAttendanceSignal] = useState(null);
   const [isMarkingAttendance, setIsMarkingAttendance] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -443,79 +445,226 @@ export default function GymDashboard({
     [setMembers]
   );
 
-  const handleAttendanceScan = async (member, qrCode = '', source = 'OWNER_SCAN') => {
+  const handleAttendanceScan = async (
+    member,
+    qrCode = '',
+    source = 'OWNER_SCAN',
+    { customTime = '', onSuccess } = {}
+  ) => {
     if (!member) return;
 
-    if (dbConnected && gymProfile?.id) {
-      setIsMarkingAttendance(true);
-      try {
-        const res = await apiMemberCheckIn(gymProfile.id, {
-          qrCode,
-          memberId: member.id,
-          rollNo: member.rollNo,
-          source
-        });
-        const updatedMember = res.member || member;
-        const access = res.access === 'GRANTED' ? 'GRANTED' : 'DENIED';
-        setMembers((prev) => prev.map((m) => (m.id === updatedMember.id ? updatedMember : m)));
+    const executeAttendanceMark = async (chosenTime = customTime, whatsappConfirmed = false) => {
+      if (dbConnected && gymProfile?.id) {
+        setIsMarkingAttendance(true);
+        try {
+          const res = await apiMemberCheckIn(gymProfile.id, {
+            qrCode,
+            memberId: member.id,
+            rollNo: member.rollNo,
+            source,
+            customTime: chosenTime || customTime || '',
+            whatsappConfirmed
+          });
+          const updatedMember = res.member || member;
+          const access = res.access === 'GRANTED' ? 'GRANTED' : 'DENIED';
+          setMembers((prev) => prev.map((m) => (m.id === updatedMember.id ? updatedMember : m)));
 
-        setLastAttendanceScan({
-          member: updatedMember,
-          access,
-          alreadyMarked: Boolean(res.alreadyMarked),
-          attendanceRecord: res.attendanceRecord || null
-        });
-        if (access === 'GRANTED' && !res.alreadyMarked) {
-          setAttendanceCount((prev) => (typeof prev === 'number' ? prev + 1 : 1));
+          setLastAttendanceScan({
+            member: updatedMember,
+            access,
+            alreadyMarked: Boolean(res.alreadyMarked),
+            attendanceRecord: res.attendanceRecord || null
+          });
+          if (access === 'GRANTED' && !res.alreadyMarked) {
+            setAttendanceCount((prev) => (typeof prev === 'number' ? prev + 1 : 1));
+          }
+          showToast(
+            res.alreadyMarked
+              ? `${updatedMember.name} (#${updatedMember.rollNo}) already checked in at ${res.attendanceRecord?.timeLabel || 'recently'}.`
+              : access === 'DENIED'
+              ? `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
+              : res.shiftMismatch && res.shiftWarning
+              ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}) • ${res.shiftWarning}`
+              : `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
+          );
+          onSuccess?.(res);
+          return res;
+        } catch (err) {
+          showToast(err?.message || 'Failed to mark attendance.');
+          throw err;
+        } finally {
+          setIsMarkingAttendance(false);
         }
-        showToast(
-          res.alreadyMarked
-            ? `${updatedMember.name} (#${updatedMember.rollNo}) already checked in at ${res.attendanceRecord?.timeLabel || 'recently'}.`
-            : access === 'DENIED'
-            ? `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
-            : res.shiftMismatch && res.shiftWarning
-            ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}) • ${res.shiftWarning}`
-            : `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
-        );
-      } catch (err) {
-        showToast(err?.message || 'Failed to mark attendance.');
-      } finally {
-        setIsMarkingAttendance(false);
+      }
+
+      const isGranted = member.status === 'ACTIVE' && Number(member.daysLeft ?? 0) > 0;
+      const timeLabel = chosenTime || customTime
+        ? (() => {
+            const [h, m] = String(chosenTime || customTime).split(':').map(Number);
+            const suffix = h >= 12 ? 'pm' : 'am';
+            const h12 = h % 12 === 0 ? 12 : h % 12;
+            return `${String(h12).padStart(2, '0')}:${String(m || 0).padStart(2, '0')} ${suffix}`;
+          })()
+        : new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const offlineEntry = {
+        id: `${member.id}-${Date.now()}`,
+        timeLabel,
+        source,
+        status: isGranted ? 'GRANTED' : 'DENIED'
+      };
+      const updatedMember = isGranted
+        ? {
+            ...member,
+            totalCheckIns: (member.totalCheckIns || 0) + 1,
+            todayCheckedIn: true,
+            todayCheckInTime: timeLabel,
+            todayCheckInSource: source,
+            daysSinceLastAttendance: 0,
+            isAbsentAlert: false,
+            todayAttendance: [offlineEntry, ...(Array.isArray(member.todayAttendance) ? member.todayAttendance : [])]
+          }
+        : member;
+      if (isGranted) {
+        setMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
+        setAttendanceCount((prev) => (typeof prev === 'number' ? prev + 1 : 1));
+      }
+      setLastAttendanceScan({
+        member: updatedMember,
+        access: isGranted ? 'GRANTED' : 'DENIED',
+        attendanceRecord: null
+      });
+      showToast(
+        isGranted
+          ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}) at ${timeLabel}.`
+          : `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
+      );
+      onSuccess?.({ access: isGranted ? 'GRANTED' : 'DENIED', member: updatedMember });
+      return null;
+    };
+
+    const canBeGranted = member.status === 'ACTIVE' && Number(member.daysLeft ?? 0) > 0;
+    if (!canBeGranted) {
+      // Inactive/Expired denial logs immediately so owner sees Access Denied without sending a Present message
+      try {
+        await executeAttendanceMark('', false);
+      } catch {
+        // toast already shown
       }
       return;
     }
 
-    const isGranted = member.status === 'ACTIVE' && Number(member.daysLeft ?? 0) > 0;
-    const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-    const offlineEntry = {
-      id: `${member.id}-${Date.now()}`,
-      timeLabel: nowTime,
-      source,
-      status: isGranted ? 'GRANTED' : 'DENIED'
-    };
-    const updatedMember = isGranted
-      ? {
-          ...member,
-          totalCheckIns: (member.totalCheckIns || 0) + 1,
-          todayCheckedIn: true,
-          todayCheckInTime: nowTime,
-          todayCheckInSource: source,
-          todayAttendance: [offlineEntry, ...(Array.isArray(member.todayAttendance) ? member.todayAttendance : [])]
-        }
-      : member;
-    if (isGranted) {
-      setMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
-    }
-    setLastAttendanceScan({
-      member: updatedMember,
-      access: isGranted ? 'GRANTED' : 'DENIED',
-      attendanceRecord: null
+    const defaultTime =
+      customTime ||
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).format(new Date());
+
+    const todayDisplay = new Date()
+      .toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })
+      .replace(/ /g, '-');
+
+    const planDaysLabel = member.attendanceSummary
+      ? `${member.attendanceSummary.daysAttendedInMonth || 0} / ${member.attendanceSummary.cycleDays || 30} Days`
+      : '';
+
+    // Mandatory WhatsApp confirmation gate: attendance is NOT marked until WhatsApp message is confirmed/sent
+    setPendingSaveAction(() => (selectedTime) => executeAttendanceMark(selectedTime, true));
+    setReceiptToSend({
+      type: 'ATTENDANCE',
+      gymName: gymProfile?.gymName || 'GymCentric Gym',
+      recipientName: member.name,
+      recipientPhone: member.phone,
+      rollNo: member.rollNo,
+      shift: member.shift,
+      planName: member.planName,
+      daysLeft: member.daysLeft,
+      planDaysLabel,
+      date: todayDisplay,
+      customTime: defaultTime
     });
-    showToast(
-      isGranted
-        ? `Attendance marked for ${updatedMember.name} (#${updatedMember.rollNo}).`
-        : `Access denied for ${updatedMember.name} (#${updatedMember.rollNo}) — ${updatedMember.status}.`
-    );
+  };
+
+  const handleRemoveAttendance = (entry, explicitMember) => {
+    if (!entry?.id) return;
+    const matchedMember =
+      explicitMember ||
+      members.find((m) => m.id === entry.memberId || m.rollNo === entry.rollNo) || {
+        id: entry.memberId,
+        name: entry.memberName,
+        rollNo: entry.rollNo,
+        phone: entry.phone,
+        shift: entry.shift,
+        planName: entry.planName
+      };
+
+    const executeRemoveAttendance = async () => {
+      if (dbConnected && gymProfile?.id) {
+        const res = await apiDeleteGymAttendance(gymProfile.id, entry.id, true);
+        if (res.member) {
+          setMembers((prev) => prev.map((m) => (m.id === res.member.id ? res.member : m)));
+        }
+        if (typeof res.todayGrantedCount === 'number') {
+          setAttendanceCount(res.todayGrantedCount);
+        }
+        setRemovedAttendanceSignal({
+          id: entry.id,
+          hourlyStats: res.hourlyStats,
+          peakHour: res.peakHour,
+          at: Date.now()
+        });
+        setLastAttendanceScan((prev) =>
+          prev?.attendanceRecord?.id === entry.id ? null : prev
+        );
+        return res;
+      }
+
+      // Offline demo mode removal
+      setMembers((prev) =>
+        prev.map((m) => {
+          if (m.id !== matchedMember.id) return m;
+          const remainingToday = (m.todayAttendance || []).filter((t) => t.id !== entry.id);
+          const latest = remainingToday[0] || null;
+          return {
+            ...m,
+            totalCheckIns: Math.max(0, (m.totalCheckIns || 0) - 1),
+            todayCheckedIn: remainingToday.length > 0,
+            todayCheckInTime: latest?.timeLabel || '',
+            todayCheckInSource: latest?.source || '',
+            todayAttendance: remainingToday
+          };
+        })
+      );
+      setAttendanceCount((prev) => (typeof prev === 'number' ? Math.max(0, prev - 1) : 0));
+      setRemovedAttendanceSignal({ id: entry.id, at: Date.now() });
+      setLastAttendanceScan((prev) =>
+        prev?.attendanceRecord?.id === entry.id ? null : prev
+      );
+      return null;
+    };
+
+    const displayDate =
+      entry.dateLabel ||
+      entry.dateKey ||
+      new Date()
+        .toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })
+        .replace(/ /g, '-');
+
+    // Mandatory WhatsApp cancellation notice gate before deleting mistakenly marked attendance
+    setPendingSaveAction(() => executeRemoveAttendance);
+    setReceiptToSend({
+      type: 'ATTENDANCE_CANCEL',
+      gymName: gymProfile?.gymName || 'GymCentric Gym',
+      recipientName: matchedMember.name || entry.memberName,
+      recipientPhone: matchedMember.phone || entry.phone,
+      rollNo: matchedMember.rollNo || entry.rollNo,
+      shift: matchedMember.shift || entry.shift,
+      planName: matchedMember.planName || entry.planName || 'Membership',
+      date: displayDate,
+      removedTimeLabel: entry.timeLabel || 'Today'
+    });
   };
 
   const handleCreatePlan = async (e) => {
@@ -1970,10 +2119,15 @@ export default function GymDashboard({
                 setScannerMode('attendance');
                 setIsScannerOpen(true);
               }}
+              onRequestAttendanceMark={(member, options) =>
+                handleAttendanceScan(member, '', options?.source || 'MANUAL', options)
+              }
+              onRemoveAttendance={handleRemoveAttendance}
               onSelectMember={setSelectedDetailMember}
               onRenewMember={openPayForMember}
               lastDeskScan={lastAttendanceScan}
               clearedMemberSignal={clearedMemberSignal}
+              removedAttendanceSignal={removedAttendanceSignal}
               showToast={showToast}
               onCountChange={setAttendanceCount}
               onTodayAttendanceSync={syncTodayAttendanceOntoMembers}
@@ -2805,6 +2959,7 @@ export default function GymDashboard({
         onMarkAttendance={
           isProPlusPlan ? (member) => handleAttendanceScan(member, '', 'MANUAL') : undefined
         }
+        onRemoveAttendance={isProPlusPlan ? handleRemoveAttendance : undefined}
         onSendReceipt={(payment, member) => {
           setSelectedDetailMember(null);
           openMemberReceipt(payment, member);
