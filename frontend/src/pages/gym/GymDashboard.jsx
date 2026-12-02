@@ -1343,16 +1343,7 @@ export default function GymDashboard({
 
               <button
                 onClick={() => {
-                  const matched = gymPlans[0];
-                  setPayForm({
-                    memberId: members[0]?.id || '',
-                    selectedPlanId: matched?.id || '',
-                    amount: String(matched?.price || 1200),
-                    mode: 'CASH',
-                    extendDays: matched?.durationDays || 30,
-                    notes: matched?.name || 'Standard Renewal'
-                  });
-                  setIsPaymentModalOpen(true);
+                  if (members[0]) openPayForMember(members[0]);
                 }}
                 disabled={members.length === 0}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0b1418] hover:bg-slate-900 disabled:opacity-50 border border-slate-700/80 text-cyan-300 font-bold rounded-xl text-xs transition-colors"

@@ -696,7 +696,8 @@ exports.toggleMemberStatus = async (req, res) => {
     const member = await Member.findOne({ _id: req.params.memberId, gymId: req.params.gymId });
     if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
 
-    const nextStatus = member.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    const isCurrentlyActive = member.status === 'ACTIVE' && new Date(member.expiryDate) > new Date();
+    const nextStatus = isCurrentlyActive ? 'INACTIVE' : 'ACTIVE';
     let nextExpiryDate = member.expiryDate;
     if (nextStatus === 'ACTIVE' && new Date(member.expiryDate) < new Date()) {
       nextExpiryDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);

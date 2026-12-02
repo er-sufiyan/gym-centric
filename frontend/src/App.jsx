@@ -113,6 +113,14 @@ export default function App() {
         setGymLedgerByGym(dbLedger || dbPayments || {});
         setSaasPayments(dbSaas || []);
         setPlatformTrend(Array.isArray(dbPlatformTrend) ? dbPlatformTrend : []);
+      } else if (tokenOverride && !isAdminPath()) {
+        try {
+          localStorage.removeItem(OWNER_SESSION_KEY);
+        } catch {
+          // ignore
+        }
+        setAuthenticatedOwner(null);
+        resetDashboardState();
       }
     } catch {
       setDbConnected(false);
