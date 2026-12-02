@@ -9,13 +9,6 @@ import {
   ADMIN_SESSION_KEY,
   OWNER_SESSION_KEY
 } from './services/api';
-import {
-  INITIAL_GYMS,
-  INITIAL_PLANS_BY_GYM,
-  INITIAL_MEMBERS_BY_GYM,
-  INITIAL_MEMBER_PAYMENTS_BY_GYM,
-  INITIAL_SAAS_PAYMENTS
-} from './data/initialData';
 
 const isAdminPath = () => {
   if (typeof window === 'undefined') return false;
@@ -50,14 +43,27 @@ export default function App() {
   const [authenticatedOwner, setAuthenticatedOwner] = useState(() => readStoredSession(OWNER_SESSION_KEY));
   const [platformSettings, setPlatformSettings] = useState(readStoredPlatformSettings);
 
-  const [gyms, setGyms] = useState(INITIAL_GYMS);
-  const [activeGymId, setActiveGymId] = useState(INITIAL_GYMS[0].id);
-  const [plansByGym, setPlansByGym] = useState(INITIAL_PLANS_BY_GYM);
-  const [membersByGym, setMembersByGym] = useState(INITIAL_MEMBERS_BY_GYM);
+  const [gyms, setGyms] = useState([]);
+  const [activeGymId, setActiveGymId] = useState('');
+  const [plansByGym, setPlansByGym] = useState({});
+  const [membersByGym, setMembersByGym] = useState({});
   const [memberStatsByGym, setMemberStatsByGym] = useState({});
-  const [memberPaymentsByGym, setMemberPaymentsByGym] = useState(INITIAL_MEMBER_PAYMENTS_BY_GYM);
-  const [gymLedgerByGym, setGymLedgerByGym] = useState(INITIAL_MEMBER_PAYMENTS_BY_GYM);
-  const [saasPayments, setSaasPayments] = useState(INITIAL_SAAS_PAYMENTS);
+  const [memberPaymentsByGym, setMemberPaymentsByGym] = useState({});
+  const [gymLedgerByGym, setGymLedgerByGym] = useState({});
+  const [saasPayments, setSaasPayments] = useState([]);
+  const [platformTrend, setPlatformTrend] = useState([]);
+
+  const resetDashboardState = useCallback(() => {
+    setGyms([]);
+    setActiveGymId('');
+    setPlansByGym({});
+    setMembersByGym({});
+    setMemberStatsByGym({});
+    setMemberPaymentsByGym({});
+    setGymLedgerByGym({});
+    setSaasPayments([]);
+    setPlatformTrend([]);
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
@@ -80,6 +86,7 @@ export default function App() {
         memberPaymentsByGym: dbPayments,
         gymLedgerByGym: dbLedger,
         saasPayments: dbSaas,
+        platformTrend: dbPlatformTrend,
         platformSettings: dbPlatformSettings
       } = res.data;
 
@@ -95,15 +102,17 @@ export default function App() {
           // ignore storage errors
         }
       }
-      if (dbGyms && dbGyms.length > 0) {
-        setGyms(dbGyms);
-        setActiveGymId((prevId) => (dbGyms.some((g) => g.id === prevId) ? prevId : dbGyms[0].id));
+      if (res.authenticated !== false) {
+        const nextGyms = Array.isArray(dbGyms) ? dbGyms : [];
+        setGyms(nextGyms);
+        setActiveGymId((prevId) => (nextGyms.some((g) => g.id === prevId) ? prevId : nextGyms[0]?.id || ''));
         setPlansByGym(dbPlans || {});
         setMembersByGym(dbMembers || {});
         setMemberStatsByGym(dbMemberStats || {});
         setMemberPaymentsByGym(dbPayments || {});
         setGymLedgerByGym(dbLedger || dbPayments || {});
         setSaasPayments(dbSaas || []);
+        setPlatformTrend(Array.isArray(dbPlatformTrend) ? dbPlatformTrend : []);
       }
     } catch {
       setDbConnected(false);
@@ -170,6 +179,7 @@ export default function App() {
     : loggedInGym || gyms[0];
 
   const setScopedMembers = (updater) => {
+    if (!activeGym?.id) return;
     setMembersByGym((prev) => {
       const current = prev[activeGym.id] || [];
       const next = typeof updater === 'function' ? updater(current) : updater;
@@ -178,6 +188,7 @@ export default function App() {
   };
 
   const setScopedPlans = (updater) => {
+    if (!activeGym?.id) return;
     setPlansByGym((prev) => {
       const current = prev[activeGym.id] || [];
       const next = typeof updater === 'function' ? updater(current) : updater;
@@ -186,6 +197,7 @@ export default function App() {
   };
 
   const setScopedPayments = (updater) => {
+    if (!activeGym?.id) return;
     setMemberPaymentsByGym((prev) => {
       const current = prev[activeGym.id] || [];
       const next = typeof updater === 'function' ? updater(current) : updater;
@@ -194,6 +206,7 @@ export default function App() {
   };
 
   const setScopedLedger = (updater) => {
+    if (!activeGym?.id) return;
     setGymLedgerByGym((prev) => {
       const current = prev[activeGym.id] || [];
       const next = typeof updater === 'function' ? updater(current) : updater;
@@ -318,6 +331,7 @@ export default function App() {
       // ignore
     }
     setAuthenticatedOwner(null);
+    resetDashboardState();
     setSearchQuery('');
   };
 
@@ -340,6 +354,7 @@ export default function App() {
       // ignore
     }
     setAdminSession(null);
+    resetDashboardState();
     setSearchQuery('');
   };
 
@@ -383,6 +398,7 @@ export default function App() {
         memberStatsByGym={memberStatsByGym}
         saasPayments={saasPayments}
         setSaasPayments={setSaasPayments}
+        platformTrend={platformTrend}
         onAddGym={handleAddGym}
         onDeleteGym={handleDeleteGym}
         searchQuery={searchQuery}

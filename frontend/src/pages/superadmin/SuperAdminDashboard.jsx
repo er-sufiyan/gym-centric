@@ -55,6 +55,7 @@ export default function SuperAdminDashboard({
   setSearchQuery,
   dbConnected = false,
   platformSettings = {},
+  platformTrend = [],
   onUpdatePlatformSettings,
   onOpenLogin,
   allowPortalSwitch = true,
@@ -214,19 +215,12 @@ export default function SuperAdminDashboard({
     });
   }, [gyms, tenantFilter, searchQuery]);
 
-  const trafficData = useMemo(
-    () => [
-      { label: 'Nov 18', value: Math.max(2, totalActiveMembers - 3) },
-      { label: 'Nov 19', value: Math.max(2, totalActiveMembers - 2) },
-      { label: 'Nov 20', value: Math.max(3, totalActiveMembers - 2) },
-      { label: 'Nov 21', value: Math.max(3, totalActiveMembers - 1) },
-      { label: 'Nov 22', value: Math.max(4, totalActiveMembers - 1) },
-      { label: 'Nov 23', value: totalActiveMembers },
-      { label: 'Nov 24', value: totalActiveMembers },
-      { label: 'Nov 25', value: totalActiveMembers }
-    ],
-    [totalActiveMembers]
-  );
+  const trafficData = useMemo(() => {
+    if (Array.isArray(platformTrend) && platformTrend.length > 0) {
+      return platformTrend;
+    }
+    return [];
+  }, [platformTrend]);
 
   const toggleGymStatus = async (gymId) => {
     if (dbConnected) {

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { X, Send, QrCode, Calendar, Clock, Download, Share2, CheckCircle2 } from 'lucide-react';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
+import MemberAvatar from './MemberAvatar';
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -259,13 +260,10 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile }) {
           {/* Member Photo & Name */}
           <div className="my-5 flex flex-col items-center">
             <div className="relative">
-              <img
-                src={
-                  member.photoUrl ||
-                  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop&crop=faces'
-                }
-                alt={member.name}
-                className="w-20 h-20 rounded-2xl object-cover border-2 border-emerald-500/50 shadow-lg"
+              <MemberAvatar
+                member={member}
+                className="w-20 h-20 rounded-2xl border-2 border-emerald-500/50 shadow-lg"
+                fallbackClassName="bg-emerald-500/10 border-emerald-500/40 text-emerald-300 text-xl font-black"
               />
               <span className="absolute -bottom-1.5 -right-1.5 bg-emerald-500 text-slate-950 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow">
                 #{member.rollNo}

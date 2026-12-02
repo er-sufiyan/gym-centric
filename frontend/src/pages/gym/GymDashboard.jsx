@@ -36,6 +36,7 @@ import MonthlyResetBanner from '../../components/common/MonthlyResetBanner';
 import BroadcastMessageModal from '../../components/common/BroadcastMessageModal';
 import ConfirmDeleteModal from '../../components/common/ConfirmDeleteModal';
 import ExpiryRemindersModal from '../../components/common/ExpiryRemindersModal';
+import MemberAvatar from '../../components/common/MemberAvatar';
 import { getCurrentMonthSection } from '../../utils/billingCycle';
 import { buildWhatsAppUrl, getMemberExpiryReminder } from '../../utils/whatsapp';
 import { compressMemberPhoto, formatBytes } from '../../utils/imageCompress';
@@ -90,6 +91,9 @@ export default function GymDashboard({
   const [editingMember, setEditingMember] = useState(null);
   const [isUpdatingMember, setIsUpdatingMember] = useState(false);
   const [editMemberError, setEditMemberError] = useState('');
+  const [editCompressedPhoto, setEditCompressedPhoto] = useState(null);
+  const [isCompressingEditPhoto, setIsCompressingEditPhoto] = useState(false);
+  const [editPhotoError, setEditPhotoError] = useState('');
   const [auditLogs, setAuditLogs] = useState([]);
   const [showAuditLogs, setShowAuditLogs] = useState(false);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
@@ -243,19 +247,36 @@ export default function GymDashboard({
   );
   const topActiveConsistent = activeMembers.filter((m) => m.rank);
 
+  const parseDisplayDate = (dateStr) => {
+    if (!dateStr) return null;
+    const normalized = String(dateStr).replace(/-/g, ' ');
+    const parsed = new Date(normalized);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  };
+
   const gymTrafficData = useMemo(() => {
-    const base = Math.max(1, activeMembers.length);
-    return [
-      { label: 'Nov 18', value: Math.max(1, base - 2) },
-      { label: 'Nov 19', value: Math.max(1, base - 1) },
-      { label: 'Nov 20', value: Math.max(1, base - 1) },
-      { label: 'Nov 21', value: base },
-      { label: 'Nov 22', value: base },
-      { label: 'Nov 23', value: base + 1 },
-      { label: 'Nov 24', value: base },
-      { label: 'Nov 25', value: base }
-    ];
-  }, [activeMembers.length]);
+    if (members.length === 0) return [];
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    return Array.from({ length: 8 }, (_, idx) => {
+      const day = new Date(todayStart);
+      day.setDate(todayStart.getDate() - (7 - idx));
+      const dayEnd = new Date(day);
+      dayEnd.setHours(23, 59, 59, 999);
+      const count = members.filter((m) => {
+        if (m.status !== 'ACTIVE') return false;
+        const admitted = parseDisplayDate(m.admittedDate);
+        const expiry = parseDisplayDate(m.expiryDate);
+        if (admitted && admitted > dayEnd) return false;
+        if (expiry && expiry < day) return false;
+        return true;
+      }).length;
+      return {
+        label: day.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+        value: count
+      };
+    });
+  }, [members]);
 
   const ownerInitials = (gymProfile?.ownerName || 'GO')
     .split(/\s+/)
@@ -319,23 +340,39 @@ export default function GymDashboard({
     showToast('Membership plan removed.');
   };
 
-  const handlePhotoFileSelected = async (e) => {
+  const processPhotoSelection = async (e, { setError, setCompressing, setCompressed, onPreview }) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    setPhotoError('');
-    setIsCompressingPhoto(true);
+    setError('');
+    setCompressing(true);
     try {
       const result = await compressMemberPhoto(file, { size: 192, targetMaxBytes: 12288 });
-      setCompressedPhoto(result);
-      setNewMember((prev) => ({ ...prev, photoUrl: result.dataUrl }));
+      setCompressed(result);
+      onPreview(result.dataUrl);
     } catch (err) {
-      setPhotoError(err.message || 'Could not process image');
+      setError(err.message || 'Could not process image');
     } finally {
-      setIsCompressingPhoto(false);
+      setCompressing(false);
     }
   };
+
+  const handlePhotoFileSelected = (e) =>
+    processPhotoSelection(e, {
+      setError: setPhotoError,
+      setCompressing: setIsCompressingPhoto,
+      setCompressed: setCompressedPhoto,
+      onPreview: (dataUrl) => setNewMember((prev) => ({ ...prev, photoUrl: dataUrl }))
+    });
+
+  const handleEditPhotoFileSelected = (e) =>
+    processPhotoSelection(e, {
+      setError: setEditPhotoError,
+      setCompressing: setIsCompressingEditPhoto,
+      setCompressed: setEditCompressedPhoto,
+      onPreview: (dataUrl) => setEditingMember((prev) => (prev ? { ...prev, photoUrl: dataUrl } : prev))
+    });
 
   const handleAddMember = async (e) => {
     e.preventDefault();
@@ -448,9 +485,7 @@ export default function GymDashboard({
         daysLeft: resolvedDurationDays,
         status: 'ACTIVE',
         rank: null,
-        photoUrl:
-          snapshotMember.photoUrl ||
-          'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&h=150&fit=crop&crop=faces'
+        photoUrl: String(snapshotMember.photoUrl || '').trim()
       };
 
       setMembers((prev) => [created, ...prev]);
@@ -510,13 +545,16 @@ export default function GymDashboard({
 
   const openEditMember = (member) => {
     setEditMemberError('');
+    setEditPhotoError('');
+    setEditCompressedPhoto(null);
     setEditingMember({
       id: member.id,
       rollNo: member.rollNo,
       name: member.name || '',
       phone: member.phone || '',
       email: member.email || '',
-      shift: member.shift || 'MORNING'
+      shift: member.shift || 'MORNING',
+      photoUrl: member.photoUrl || ''
     });
   };
 
@@ -531,14 +569,27 @@ export default function GymDashboard({
     if (dbConnected) {
       setIsUpdatingMember(true);
       try {
-        const res = await apiUpdateMember(gymProfile.id, editingMember.id, {
+        const payload = {
           name: editingMember.name.trim(),
           phone: editingMember.phone.trim(),
           email: (editingMember.email || '').trim(),
           shift: editingMember.shift
-        });
+        };
+        if (editCompressedPhoto) {
+          const uploaded = await uploadMemberPhoto(gymProfile.id, editCompressedPhoto);
+          payload.photoUrl = uploaded.photoUrl;
+          payload.photoFileId = uploaded.photoFileId || '';
+        } else {
+          payload.photoUrl = String(editingMember.photoUrl || '').trim();
+          if (!payload.photoUrl) {
+            payload.photoFileId = '';
+          }
+        }
+
+        const res = await apiUpdateMember(gymProfile.id, editingMember.id, payload);
         setMembers((prev) => prev.map((m) => (m.id === editingMember.id ? res.member : m)));
         setEditingMember(null);
+        setEditCompressedPhoto(null);
         showToast(`Updated ${res.member.name} (#${res.member.rollNo}).`);
       } catch (err) {
         setEditMemberError(err?.message || 'Failed to update member.');
@@ -556,12 +607,14 @@ export default function GymDashboard({
               name: editingMember.name.trim(),
               phone: editingMember.phone.trim(),
               email: (editingMember.email || '').trim(),
-              shift: editingMember.shift
+              shift: editingMember.shift,
+              photoUrl: String(editingMember.photoUrl || '').trim()
             }
           : m
       )
     );
     setEditingMember(null);
+    setEditCompressedPhoto(null);
     showToast(`Updated ${editingMember.name} (#${editingMember.rollNo}).`);
   };
 
@@ -829,6 +882,76 @@ export default function GymDashboard({
     showToast(`All data of ${target.name} (#${target.rollNo}) permanently deleted from site & database.`);
   };
 
+  const renderMemberPhotoPicker = ({
+    previewUrl,
+    compressedInfo,
+    isCompressing,
+    errorMessage,
+    onFileSelect,
+    onRemove
+  }) => (
+    <div className="p-3 rounded-2xl bg-[#060b0e] border border-slate-800/90 flex items-center gap-3.5">
+      <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center flex-shrink-0">
+        {previewUrl ? (
+          <img src={previewUrl} alt="Member preview" className="w-full h-full object-cover" />
+        ) : (
+          <Camera className="w-5 h-5 text-slate-500" />
+        )}
+      </div>
+
+      <div className="flex-1 min-w-0">
+        <p className="text-[11px] font-bold text-slate-200">
+          Member Photo{' '}
+          <span className="text-[10px] font-normal text-cyan-400">(Optional • Auto-compressed ≤12 KB)</span>
+        </p>
+        {compressedInfo ? (
+          <p className="text-[10px] text-emerald-400 mt-0.5">
+            {formatBytes(compressedInfo.originalBytes)} → {formatBytes(compressedInfo.compressedBytes)}
+          </p>
+        ) : (
+          <p className="text-[10px] text-slate-500 mt-0.5">
+            Skip if not needed, or capture / pick from gallery
+          </p>
+        )}
+
+        <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[11px] font-bold transition-colors">
+            <Camera className="w-3 h-3" />
+            {isCompressing ? 'Compressing...' : 'Camera'}
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={onFileSelect}
+              className="hidden"
+            />
+          </label>
+
+          <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold transition-colors">
+            <Upload className="w-3 h-3" /> Gallery
+            <input
+              type="file"
+              accept="image/*"
+              onChange={onFileSelect}
+              className="hidden"
+            />
+          </label>
+
+          {previewUrl && (
+            <button
+              type="button"
+              onClick={onRemove}
+              className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 px-1.5"
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        {errorMessage && <p className="text-[10px] text-rose-400 mt-1">{errorMessage}</p>}
+      </div>
+    </div>
+  );
+
   const renderMemberRows = (list) => (
     <div className="overflow-x-auto">
       {list.length === 0 ? (
@@ -856,10 +979,9 @@ export default function GymDashboard({
               >
                 <td className="py-3.5 px-6">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={member.photoUrl}
-                      alt={member.name}
-                      className="w-10 h-10 rounded-xl object-cover border border-slate-700 shadow"
+                    <MemberAvatar
+                      member={member}
+                      className="w-10 h-10 rounded-xl border border-slate-700 shadow"
                     />
                     <div>
                       <p className="font-bold text-white text-xs flex items-center gap-2">
@@ -1061,7 +1183,7 @@ export default function GymDashboard({
   return (
     <SidebarLayout
       brandInitial={gymProfile?.logoInitial || 'GY'}
-      brandName={gymProfile?.gymName || 'Iron Temple Gym'}
+      brandName={gymProfile?.gymName || 'GymCentric'}
       brandSubtitle="GYM OWNER ADMIN"
       navItems={navItems}
       activeTab={activeTab}
@@ -1846,70 +1968,17 @@ export default function GymDashboard({
               </button>
             </div>
             <form onSubmit={handleAddMember} className="space-y-4">
-              {/* Mobile Camera / Gallery Photo Capture with Ultra-Low Compression */}
-              <div className="p-3 rounded-2xl bg-[#060b0e] border border-slate-800/90 flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-slate-900 border border-slate-700 overflow-hidden flex items-center justify-center flex-shrink-0">
-                  {newMember.photoUrl ? (
-                    <img src={newMember.photoUrl} alt="Member preview" className="w-full h-full object-cover" />
-                  ) : (
-                    <Camera className="w-5 h-5 text-slate-500" />
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <p className="text-[11px] font-bold text-slate-200">
-                    Member Photo{' '}
-                    <span className="text-[10px] font-normal text-cyan-400">(Auto-compressed ≤12 KB)</span>
-                  </p>
-                  {compressedPhoto ? (
-                    <p className="text-[10px] text-emerald-400 mt-0.5">
-                      {formatBytes(compressedPhoto.originalBytes)} → {formatBytes(compressedPhoto.compressedBytes)}
-                    </p>
-                  ) : (
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      Capture with phone camera or pick from gallery
-                    </p>
-                  )}
-
-                  <div className="flex items-center gap-2 mt-2 flex-wrap">
-                    <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[11px] font-bold transition-colors">
-                      <Camera className="w-3 h-3" />
-                      {isCompressingPhoto ? 'Compressing...' : 'Camera'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handlePhotoFileSelected}
-                        className="hidden"
-                      />
-                    </label>
-
-                    <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold transition-colors">
-                      <Upload className="w-3 h-3" /> Gallery
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handlePhotoFileSelected}
-                        className="hidden"
-                      />
-                    </label>
-
-                    {newMember.photoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCompressedPhoto(null);
-                          setNewMember((prev) => ({ ...prev, photoUrl: '' }));
-                        }}
-                        className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 px-1.5"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                  {photoError && <p className="text-[10px] text-rose-400 mt-1">{photoError}</p>}
-                </div>
-              </div>
+              {renderMemberPhotoPicker({
+                previewUrl: newMember.photoUrl,
+                compressedInfo: compressedPhoto,
+                isCompressing: isCompressingPhoto,
+                errorMessage: photoError,
+                onFileSelect: handlePhotoFileSelected,
+                onRemove: () => {
+                  setCompressedPhoto(null);
+                  setNewMember((prev) => ({ ...prev, photoUrl: '' }));
+                }
+              })}
 
               <div>
                 <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
@@ -2253,7 +2322,7 @@ export default function GymDashboard({
 
       {editingMember && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-6">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white">
                 Edit Member #{editingMember.rollNo}
@@ -2267,6 +2336,17 @@ export default function GymDashboard({
               </button>
             </div>
             <form onSubmit={handleUpdateMember} className="space-y-4">
+              {renderMemberPhotoPicker({
+                previewUrl: editingMember.photoUrl,
+                compressedInfo: editCompressedPhoto,
+                isCompressing: isCompressingEditPhoto,
+                errorMessage: editPhotoError,
+                onFileSelect: handleEditPhotoFileSelected,
+                onRemove: () => {
+                  setEditCompressedPhoto(null);
+                  setEditingMember((prev) => (prev ? { ...prev, photoUrl: '' } : prev));
+                }
+              })}
               <div>
                 <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                   Full Name

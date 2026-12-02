@@ -159,7 +159,7 @@ export default function SidebarLayout({
             </div>
           </div>
           <span
-            title={dbConnected ? 'Connected to MongoDB API' : 'Offline Demo Data (Start backend for MongoDB)'}
+            title={dbConnected ? 'Connected to MongoDB API' : 'Disconnected from API (Reconnecting...)'}
             className={`w-2 h-2 rounded-full flex-shrink-0 ${
               dbConnected ? 'bg-emerald-400 pulse-badge' : 'bg-amber-400'
             }`}

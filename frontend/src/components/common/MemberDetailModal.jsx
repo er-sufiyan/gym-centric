@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { X, Calendar, Clock, IndianRupee, QrCode, RefreshCw, Phone, Sun, Moon, Receipt, MessageCircle, Trash2 } from 'lucide-react';
+import MemberAvatar from './MemberAvatar';
 
 function parsePaymentDate(dateStr) {
   if (!dateStr) return null;
@@ -84,10 +85,10 @@ export default function MemberDetailModal({
           {/* Identity Card */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[#060b0e] border border-slate-800/90">
             <div className="flex items-center gap-3.5">
-              <img
-                src={member.photoUrl}
-                alt={member.name}
-                className="w-14 h-14 rounded-2xl object-cover border border-cyan-500/40"
+              <MemberAvatar
+                member={member}
+                className="w-14 h-14 rounded-2xl border border-cyan-500/40"
+                fallbackClassName="bg-cyan-500/15 border-cyan-500/30 text-cyan-300 text-base font-extrabold"
               />
               <div>
                 <div className="flex items-center gap-2 flex-wrap">

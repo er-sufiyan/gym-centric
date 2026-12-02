@@ -60,6 +60,17 @@ function serializeGym(g) {
   };
 }
 
+const LEGACY_DUMMY_PHOTO_URLS = new Set([
+  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&h=150&fit=crop&crop=faces',
+  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop&crop=faces'
+]);
+
+function sanitizeMemberPhotoUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || LEGACY_DUMMY_PHOTO_URLS.has(trimmed)) return '';
+  return trimmed;
+}
+
 function serializeMember(m) {
   const daysLeft = calcDaysLeft(m.expiryDate);
   const lastInteract = m.lastInteractionDate || m.updatedAt || m.createdAt;
@@ -73,9 +84,7 @@ function serializeMember(m) {
     name: m.name,
     phone: m.phone,
     email: m.email || '',
-    photoUrl:
-      m.photoUrl ||
-      'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&h=150&fit=crop&crop=faces',
+    photoUrl: sanitizeMemberPhotoUrl(m.photoUrl),
     admittedDate: formatDisplayDate(m.admittedDate || m.createdAt),
     shift: m.shift,
     shiftTime: '',
@@ -154,6 +163,7 @@ exports.getBootstrapData = async (req, res) => {
           memberPaymentsByGym: {},
           gymLedgerByGym: {},
           saasPayments: [],
+          platformTrend: [],
           platformSettings
         }
       });
@@ -173,7 +183,7 @@ exports.getBootstrapData = async (req, res) => {
       Gym.find(gymFilter).sort({ createdAt: 1 }),
       isSuperAdmin ? Promise.resolve([]) : GymPlan.find(scopedFilter).sort({ createdAt: 1 }),
       isSuperAdmin
-        ? Member.find({}).select('gymId status expiryDate')
+        ? Member.find({}).select('gymId status expiryDate admittedDate createdAt')
         : Member.find(scopedFilter).sort({ createdAt: -1 }),
       isSuperAdmin
         ? Promise.resolve([])
@@ -244,6 +254,29 @@ exports.getBootstrapData = async (req, res) => {
 
     const saasPayments = saasDocs.map(serializeSaasPayment);
 
+    let platformTrend = [];
+    if (isSuperAdmin && memberDocs.length > 0) {
+      const activeGymIds = new Set(gyms.filter((g) => g.status === 'ACTIVE').map((g) => g.id));
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      platformTrend = Array.from({ length: 8 }, (_, idx) => {
+        const day = new Date(todayStart);
+        day.setDate(todayStart.getDate() - (7 - idx));
+        const dayEnd = new Date(day);
+        dayEnd.setHours(23, 59, 59, 999);
+        const count = memberDocs.filter((m) => {
+          if (!activeGymIds.has(String(m.gymId))) return false;
+          const admitted = new Date(m.admittedDate || m.createdAt);
+          const expiry = new Date(m.expiryDate);
+          return admitted <= dayEnd && m.status === 'ACTIVE' && expiry >= day;
+        }).length;
+        return {
+          label: day.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+          value: count
+        };
+      });
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -254,6 +287,7 @@ exports.getBootstrapData = async (req, res) => {
         memberPaymentsByGym,
         gymLedgerByGym,
         saasPayments,
+        platformTrend,
         platformSettings
       }
     });
@@ -574,9 +608,7 @@ exports.createMember = async (req, res) => {
       name: name.trim(),
       phone: phone.trim(),
       email: String(email || '').trim(),
-      photoUrl:
-        photoUrl ||
-        'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&h=150&fit=crop&crop=faces',
+      photoUrl: sanitizeMemberPhotoUrl(photoUrl),
       photoFileId: String(photoFileId || '').trim(),
       admittedDate: now,
       shift,
@@ -1138,11 +1170,15 @@ exports.updateMember = async (req, res) => {
     if (shift && ['MORNING', 'EVENING'].includes(String(shift).toUpperCase())) {
       member.shift = String(shift).toUpperCase();
     }
-    if (photoUrl !== undefined && String(photoUrl).trim()) {
-      member.photoUrl = String(photoUrl).trim();
+    if (photoUrl !== undefined) {
+      member.photoUrl = sanitizeMemberPhotoUrl(photoUrl);
     }
     if (photoFileId !== undefined) {
-      member.photoFileId = String(photoFileId || '').trim();
+      const nextFileId = String(photoFileId || '').trim();
+      if (member.photoFileId && member.photoFileId !== nextFileId) {
+        deleteImageKitFiles([member.photoFileId]).catch(() => {});
+      }
+      member.photoFileId = nextFileId;
     }
 
     await member.save();
