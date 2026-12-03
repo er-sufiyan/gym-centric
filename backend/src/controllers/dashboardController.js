@@ -8,7 +8,7 @@ const GymLedgerEntry = require('../models/GymLedgerEntry');
 const PlatformSettings = require('../models/PlatformSettings');
 const AuditLog = require('../models/AuditLog');
 const Attendance = require('../models/Attendance');
-const { getEndOfMonthDate, runRetentionCleanup } = require('../services/cleanupService');
+const { getEndOfMonthDate, runRetentionCleanup, maybeRunRetentionCleanup } = require('../services/cleanupService');
 const { getUploadAuthParams, deleteImageKitFiles } = require('../services/imagekitService');
 const { generateReceiptPdf } = require('../services/pdfReceiptService');
 const { generateMonthlyAttendancePdf } = require('../services/pdfAttendanceService');
@@ -472,12 +472,127 @@ function serializeSaasPayment(p) {
 }
 
 /**
+ * Compute Super Admin per-gym member counts and 8-day active trend inside MongoDB
+ * so /bootstrap never pulls 10,000+ member documents into Node memory.
+ */
+async function computeSuperAdminMemberSummary(gymDocs, now) {
+  const msPerDay = 24 * 60 * 60 * 1000;
+  const sevenDaysLater = new Date(now.getTime() + 7 * msPerDay);
+
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const trendDays = Array.from({ length: 8 }, (_, idx) => {
+    const day = new Date(todayStart);
+    day.setDate(todayStart.getDate() - (7 - idx));
+    const dayEnd = new Date(day);
+    dayEnd.setHours(23, 59, 59, 999);
+    return {
+      key: `day_${idx}`,
+      label: day.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
+      day,
+      dayEnd
+    };
+  });
+
+  const activeGymObjectIds = gymDocs.filter((g) => g.status === 'ACTIVE').map((g) => g._id);
+  const trendGroupSpec = { _id: null };
+  trendDays.forEach((td) => {
+    trendGroupSpec[td.key] = {
+      $sum: {
+        $cond: [
+          {
+            $and: [
+              { $lte: [{ $ifNull: ['$admittedDate', '$createdAt'] }, td.dayEnd] },
+              { $gte: ['$expiryDate', td.day] }
+            ]
+          },
+          1,
+          0
+        ]
+      }
+    };
+  });
+
+  const [statsRows, trendAggRows] = await Promise.all([
+    Member.aggregate([
+      {
+        $group: {
+          _id: '$gymId',
+          total: { $sum: 1 },
+          active: {
+            $sum: {
+              $cond: [
+                { $and: [{ $eq: ['$status', 'ACTIVE'] }, { $gt: ['$expiryDate', now] }] },
+                1,
+                0
+              ]
+            }
+          },
+          expiring: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$status', 'ACTIVE'] },
+                    { $gt: ['$expiryDate', now] },
+                    { $lte: ['$expiryDate', sevenDaysLater] }
+                  ]
+                },
+                1,
+                0
+              ]
+            }
+          },
+          blocked: {
+            $sum: {
+              $cond: [
+                { $or: [{ $ne: ['$status', 'ACTIVE'] }, { $lte: ['$expiryDate', now] }] },
+                1,
+                0
+              ]
+            }
+          }
+        }
+      }
+    ]),
+    activeGymObjectIds.length > 0
+      ? Member.aggregate([
+          {
+            $match: {
+              gymId: { $in: activeGymObjectIds },
+              status: 'ACTIVE',
+              expiryDate: { $gte: trendDays[0].day }
+            }
+          },
+          { $group: trendGroupSpec }
+        ])
+      : Promise.resolve([])
+  ]);
+
+  const statsMap = {};
+  statsRows.forEach((row) => {
+    statsMap[String(row._id)] = {
+      active: row.active || 0,
+      expiring: row.expiring || 0,
+      blocked: row.blocked || 0,
+      total: row.total || 0
+    };
+  });
+
+  const trendRow = trendAggRows[0] || {};
+  const hasAnyMembers = statsRows.some((r) => (r.total || 0) > 0);
+  const platformTrend = hasAnyMembers
+    ? trendDays.map((td) => ({ label: td.label, value: trendRow[td.key] || 0 }))
+    : [];
+
+  return { statsMap, platformTrend };
+}
+
+/**
  * GET /api/dashboard/bootstrap
  */
 exports.getBootstrapData = async (req, res) => {
   try {
-    await runRetentionCleanup();
-
     const platformSettings = await getPlatformSettingsPayload();
 
     // Unauthenticated visitors only confirm DB status without exposing tenant/member records
@@ -499,6 +614,8 @@ exports.getBootstrapData = async (req, res) => {
       });
     }
 
+    await maybeRunRetentionCleanup();
+
     const oneYearAgo = new Date();
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
@@ -510,21 +627,26 @@ exports.getBootstrapData = async (req, res) => {
     const scopedFilter = isSuperAdmin ? {} : { gymId: req.gym._id };
 
     const [gymDocs, planDocs, memberDocs, paymentDocs, ledgerDocs, saasDocs, yearlyAttendanceDocs] = await Promise.all([
-      Gym.find(gymFilter).sort({ createdAt: 1 }),
-      isSuperAdmin ? Promise.resolve([]) : GymPlan.find(scopedFilter).sort({ createdAt: 1 }),
-      isSuperAdmin
-        ? Member.find({}).select('gymId status expiryDate admittedDate createdAt')
-        : Member.find(scopedFilter).sort({ createdAt: -1 }),
+      Gym.find(gymFilter).sort({ createdAt: 1 }).lean(),
+      isSuperAdmin ? Promise.resolve([]) : GymPlan.find(scopedFilter).sort({ createdAt: 1 }).lean(),
       isSuperAdmin
         ? Promise.resolve([])
-        : Payment.find({ ...scopedFilter, paymentDate: { $gte: oneYearAgo } }).sort({ paymentDate: -1 }),
+        : Member.find(scopedFilter).sort({ createdAt: -1 }).lean(),
       isSuperAdmin
         ? Promise.resolve([])
-        : GymLedgerEntry.find({ ...scopedFilter, paymentDate: { $gte: startOfMonth } }).sort({ paymentDate: -1 }),
-      isSuperAdmin ? SaasPayment.find({ paymentDate: { $gte: oneYearAgo } }).sort({ paymentDate: -1 }) : Promise.resolve([]),
+        : Payment.find({ ...scopedFilter, paymentDate: { $gte: oneYearAgo } }).sort({ paymentDate: -1 }).lean(),
+      isSuperAdmin
+        ? Promise.resolve([])
+        : GymLedgerEntry.find({ ...scopedFilter, paymentDate: { $gte: startOfMonth } }).sort({ paymentDate: -1 }).lean(),
+      isSuperAdmin
+        ? SaasPayment.find({ paymentDate: { $gte: oneYearAgo } }).sort({ paymentDate: -1 }).lean()
+        : Promise.resolve([]),
       isSuperAdmin || req.gym.saasPlan !== 'PRO+'
         ? Promise.resolve([])
-        : Attendance.find({ ...scopedFilter, checkedInAt: { $gte: oneYearAgo }, status: 'GRANTED' }).sort({ checkedInAt: -1 })
+        : Attendance.find({ ...scopedFilter, checkedInAt: { $gte: oneYearAgo }, status: 'GRANTED' })
+            .select('memberId gymId memberName rollNo phone shift planName dateKey checkedInAt source status shiftMismatch shiftWarning reason')
+            .sort({ checkedInAt: -1 })
+            .lean()
     ]);
 
     const attendanceByMember = {};
@@ -560,30 +682,36 @@ exports.getBootstrapData = async (req, res) => {
       plansByGym[gId].push(serializePlan(p));
     });
 
-    memberDocs.forEach((m) => {
-      const gId = String(m.gymId);
-      if (!memberStatsByGym[gId]) {
-        memberStatsByGym[gId] = { active: 0, expiring: 0, blocked: 0, total: 0 };
-      }
-
-      const daysLeft = calcDaysLeft(m.expiryDate);
-      const isExpiredOrBlocked = m.status !== 'ACTIVE' || daysLeft <= 0;
-      memberStatsByGym[gId].total += 1;
-      if (isExpiredOrBlocked) {
-        memberStatsByGym[gId].blocked += 1;
-      } else {
-        memberStatsByGym[gId].active += 1;
-        if (daysLeft <= 7) {
-          memberStatsByGym[gId].expiring += 1;
+    let platformTrend = [];
+    if (isSuperAdmin) {
+      const summary = await computeSuperAdminMemberSummary(gymDocs, now);
+      Object.entries(summary.statsMap).forEach(([gId, stats]) => {
+        memberStatsByGym[gId] = stats;
+      });
+      platformTrend = summary.platformTrend;
+    } else {
+      memberDocs.forEach((m) => {
+        const gId = String(m.gymId);
+        if (!memberStatsByGym[gId]) {
+          memberStatsByGym[gId] = { active: 0, expiring: 0, blocked: 0, total: 0 };
         }
-      }
 
-      // Never expose individual member details to Super Admin
-      if (!isSuperAdmin) {
+        const daysLeft = calcDaysLeft(m.expiryDate);
+        const isExpiredOrBlocked = m.status !== 'ACTIVE' || daysLeft <= 0;
+        memberStatsByGym[gId].total += 1;
+        if (isExpiredOrBlocked) {
+          memberStatsByGym[gId].blocked += 1;
+        } else {
+          memberStatsByGym[gId].active += 1;
+          if (daysLeft <= 7) {
+            memberStatsByGym[gId].expiring += 1;
+          }
+        }
+
         if (!membersByGym[gId]) membersByGym[gId] = [];
         membersByGym[gId].push(serializeMember(m, attendanceByMember[String(m._id)] || [], planDurationLookup));
-      }
-    });
+      });
+    }
 
     paymentDocs.forEach((p) => {
       const gId = String(p.gymId);
@@ -598,29 +726,6 @@ exports.getBootstrapData = async (req, res) => {
     });
 
     const saasPayments = saasDocs.map(serializeSaasPayment);
-
-    let platformTrend = [];
-    if (isSuperAdmin && memberDocs.length > 0) {
-      const activeGymIds = new Set(gyms.filter((g) => g.status === 'ACTIVE').map((g) => g.id));
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-      platformTrend = Array.from({ length: 8 }, (_, idx) => {
-        const day = new Date(todayStart);
-        day.setDate(todayStart.getDate() - (7 - idx));
-        const dayEnd = new Date(day);
-        dayEnd.setHours(23, 59, 59, 999);
-        const count = memberDocs.filter((m) => {
-          if (!activeGymIds.has(String(m.gymId))) return false;
-          const admitted = new Date(m.admittedDate || m.createdAt);
-          const expiry = new Date(m.expiryDate);
-          return admitted <= dayEnd && m.status === 'ACTIVE' && expiry >= day;
-        }).length;
-        return {
-          label: day.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
-          value: count
-        };
-      });
-    }
 
     return res.status(200).json({
       success: true,

@@ -59,9 +59,34 @@ function startCleanupCron() {
   });
 }
 
+let lastCleanupRunAt = 0;
+let inFlightCleanup = null;
+
+/**
+ * Throttled retention cleanup for serverless /bootstrap calls so 5 cleanup
+ * write queries don't execute on every dashboard login or refresh.
+ */
+async function maybeRunRetentionCleanup(minIntervalMs = 6 * 60 * 60 * 1000) {
+  const now = Date.now();
+  if (now - lastCleanupRunAt < minIntervalMs) {
+    return;
+  }
+  if (!inFlightCleanup) {
+    inFlightCleanup = runRetentionCleanup()
+      .then(() => {
+        lastCleanupRunAt = Date.now();
+      })
+      .finally(() => {
+        inFlightCleanup = null;
+      });
+  }
+  await inFlightCleanup;
+}
+
 module.exports = {
   getEndOfMonthDate,
   getStartOfMonthDate,
   runRetentionCleanup,
+  maybeRunRetentionCleanup,
   startCleanupCron
 };

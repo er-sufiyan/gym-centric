@@ -110,5 +110,6 @@ const memberSchema = new mongoose.Schema(
 
 // Members are retained until explicitly deleted by the Gym Owner (which removes all member data)
 memberSchema.index({ gymId: 1, rollNo: 1 }, { unique: true });
+memberSchema.index({ gymId: 1, status: 1, expiryDate: 1 });
 
 module.exports = mongoose.model('Member', memberSchema);
