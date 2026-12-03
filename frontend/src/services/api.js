@@ -207,6 +207,24 @@ export async function downloadMonthlyAttendancePdf(gymId, dateKey = '') {
   };
 }
 
+export async function downloadFeeLedgerPdf(gymId) {
+  const token = getActiveAuthToken();
+  const res = await fetch(`${API_BASE}/gyms/${gymId}/ledger/pdf`, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    }
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Fee Ledger PDF download failed (${res.status})`);
+  }
+  const { blob, fileName } = await extractValidatedPdfBlob(res, 'fee-ledger.pdf');
+  return {
+    blobUrl: URL.createObjectURL(blob),
+    fileName
+  };
+}
+
 export async function apiGetPublicAttendanceGymInfo(gymId, token) {
   const res = await fetch(
     `${API_BASE}/public/attendance/gym-info?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}`

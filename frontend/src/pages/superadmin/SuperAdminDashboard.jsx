@@ -644,90 +644,153 @@ export default function SuperAdminDashboard({
     </div>
   );
 
-  const renderMembersReportTable = () => (
-    <div className="glass-card rounded-2xl overflow-hidden flex flex-col">
-      <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
-            Privacy-Protected Counts Only
-          </p>
-          <h3 className="text-sm font-bold text-white mt-0.5 flex items-center gap-2">
-            Members Report
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300">
-              {memberReportTotals.total} TOTAL
-            </span>
-          </h3>
-        </div>
+  const renderMembersReportTable = () => {
+    const selectedGym =
+      selectedActiveGymId === 'ALL'
+        ? null
+        : gyms.find((g) => g.id === selectedActiveGymId) || null;
 
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 bg-[#060b0e] px-3 py-1.5 rounded-lg border border-slate-800">
-          <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" /> Member details private to each gym owner
-        </span>
-      </div>
-
-      {/* Aggregate Counts Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 border-b border-slate-800/70 bg-[#060b0e]/50">
-        <div className="p-3 rounded-xl bg-[#0b1418] border border-cyan-500/20">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Members</p>
-          <p className="text-xl font-extrabold text-cyan-300 mt-1">{memberReportTotals.active}</p>
-        </div>
-        <div className="p-3 rounded-xl bg-[#0b1418] border border-amber-500/20">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Expiring (≤7d)</p>
-          <p className="text-xl font-extrabold text-amber-300 mt-1">{memberReportTotals.expiring}</p>
-        </div>
-        <div className="p-3 rounded-xl bg-[#0b1418] border border-rose-500/20">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Blocked / Expired</p>
-          <p className="text-xl font-extrabold text-rose-400 mt-1">{memberReportTotals.blocked}</p>
-        </div>
-        <div className="p-3 rounded-xl bg-[#0b1418] border border-slate-700/80">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Members</p>
-          <p className="text-xl font-extrabold text-white mt-1">{memberReportTotals.total}</p>
-        </div>
-      </div>
-
-      <div className="overflow-x-auto flex-1">
-        {memberReportRows.length === 0 ? (
-          <div className="text-center py-14 px-4 text-xs text-slate-500">
-            No gyms match your filter.
+    return (
+      <div className="glass-card rounded-2xl overflow-hidden flex flex-col">
+        <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
+              Privacy-Protected Counts Only
+            </p>
+            <h3 className="text-sm font-bold text-white mt-0.5 flex items-center gap-2 flex-wrap">
+              Members Report
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300">
+                {selectedGym ? `${selectedGym.gymName} • ` : ''}
+                {memberReportTotals.total} TOTAL
+              </span>
+            </h3>
           </div>
-        ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
-              <tr>
-                <th className="py-3 px-5">Gym &amp; Owner</th>
-                <th className="py-3 px-4 text-right">Active</th>
-                <th className="py-3 px-4 text-right">Expiring</th>
-                <th className="py-3 px-4 text-right">Blocked / Expired</th>
-                <th className="py-3 px-5 text-right">Total Members</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {memberReportRows.map(({ gym, stats }) => (
-                <tr key={gym.id} className="hover:bg-white/[0.02] transition-colors">
-                  <td className="py-3.5 px-5">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-center font-bold text-[11px] text-cyan-300 flex-shrink-0">
-                        {gym.logoInitial}
-                      </div>
-                      <div>
-                        <p className="font-bold text-white text-xs">{gym.gymName}</p>
-                        <p className="text-[10px] text-slate-500">
-                          {gym.ownerName} • {gym.status}
-                        </p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-extrabold text-cyan-300">{stats.active}</td>
-                  <td className="py-3.5 px-4 text-right font-extrabold text-amber-300">{stats.expiring}</td>
-                  <td className="py-3.5 px-4 text-right font-extrabold text-rose-400">{stats.blocked}</td>
-                  <td className="py-3.5 px-5 text-right font-extrabold text-white">{stats.total}</td>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 bg-[#060b0e] px-3 py-1.5 rounded-lg border border-slate-700/80">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">
+                Gym:
+              </span>
+              <select
+                value={selectedActiveGymId}
+                onChange={(e) => setSelectedActiveGymId(e.target.value)}
+                aria-label="Select gym for Members Report"
+                className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer pr-1"
+              >
+                <option value="ALL" className="bg-[#0b1418] text-white">
+                  All Gyms ({gyms.length})
+                </option>
+                {gyms.map((g) => (
+                  <option key={g.id} value={g.id} className="bg-[#0b1418] text-white">
+                    {g.gymName} ({g.ownerName})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {selectedActiveGymId !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setSelectedActiveGymId('ALL')}
+                className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[11px] font-bold transition-colors"
+              >
+                Show All Gyms
+              </button>
+            )}
+
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 bg-[#060b0e] px-3 py-1.5 rounded-lg border border-slate-800">
+              <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" /> Member details private to each gym owner
+            </span>
+          </div>
+        </div>
+
+        {/* Aggregate Counts Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 border-b border-slate-800/70 bg-[#060b0e]/50">
+          <div className="p-3 rounded-xl bg-[#0b1418] border border-cyan-500/20">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Members</p>
+            <p className="text-xl font-extrabold text-cyan-300 mt-1">{memberReportTotals.active}</p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#0b1418] border border-amber-500/20">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Expiring (≤7d)</p>
+            <p className="text-xl font-extrabold text-amber-300 mt-1">{memberReportTotals.expiring}</p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#0b1418] border border-rose-500/20">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Blocked / Expired</p>
+            <p className="text-xl font-extrabold text-rose-400 mt-1">{memberReportTotals.blocked}</p>
+          </div>
+          <div className="p-3 rounded-xl bg-[#0b1418] border border-slate-700/80">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Members</p>
+            <p className="text-xl font-extrabold text-white mt-1">{memberReportTotals.total}</p>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto flex-1">
+          {memberReportRows.length === 0 ? (
+            <div className="text-center py-14 px-4 text-xs text-slate-500">
+              No gyms match your filter.
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
+                <tr>
+                  <th className="py-3 px-5">Gym &amp; Owner (Click to Filter)</th>
+                  <th className="py-3 px-4 text-right">Active</th>
+                  <th className="py-3 px-4 text-right">Expiring</th>
+                  <th className="py-3 px-4 text-right">Blocked / Expired</th>
+                  <th className="py-3 px-4 text-right">Total Members</th>
+                  <th className="py-3 px-5 text-right">Details</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {memberReportRows.map(({ gym, stats }) => {
+                  const isSelected = selectedActiveGymId === gym.id;
+                  return (
+                    <tr
+                      key={gym.id}
+                      onClick={() => setSelectedActiveGymId(isSelected ? 'ALL' : gym.id)}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected ? 'bg-cyan-500/10' : 'hover:bg-white/[0.02]'
+                      }`}
+                    >
+                      <td className="py-3.5 px-5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-center font-bold text-[11px] text-cyan-300 flex-shrink-0">
+                            {gym.logoInitial}
+                          </div>
+                          <div>
+                            <p className="font-bold text-white text-xs">{gym.gymName}</p>
+                            <p className="text-[10px] text-slate-500">
+                              {gym.ownerName} • {gym.status}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-extrabold text-cyan-300">{stats.active}</td>
+                      <td className="py-3.5 px-4 text-right font-extrabold text-amber-300">{stats.expiring}</td>
+                      <td className="py-3.5 px-4 text-right font-extrabold text-rose-400">{stats.blocked}</td>
+                      <td className="py-3.5 px-4 text-right font-extrabold text-white">{stats.total}</td>
+                      <td className="py-3.5 px-5 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDetailGym(gym);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700 transition-colors"
+                        >
+                          View Gym
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <SidebarLayout

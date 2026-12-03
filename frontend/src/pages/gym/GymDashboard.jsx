@@ -22,6 +22,7 @@ import {
   Upload,
   Pencil,
   Download,
+  FileText,
   History,
   CalendarCheck2,
   X
@@ -55,6 +56,7 @@ import {
   apiGetGymAttendance,
   apiDeleteGymAttendance,
   apiMemberCheckIn,
+  downloadFeeLedgerPdf,
   uploadMemberPhoto
 } from '../../services/api';
 
@@ -108,6 +110,7 @@ export default function GymDashboard({
   const [auditLogs, setAuditLogs] = useState([]);
   const [showAuditLogs, setShowAuditLogs] = useState(false);
   const [isLoadingAuditLogs, setIsLoadingAuditLogs] = useState(false);
+  const [isDownloadingLedgerPdf, setIsDownloadingLedgerPdf] = useState(false);
   const [compressedPhoto, setCompressedPhoto] = useState(null);
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
   const [isSavingMember, setIsSavingMember] = useState(false);
@@ -1013,7 +1016,7 @@ export default function GymDashboard({
         .map(escapeCsv)
         .join(',')
     );
-    const csvContent = [headers.map(escapeCsv).join(','), ...rows].join('\n');
+    const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1024,6 +1027,29 @@ export default function GymDashboard({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     showToast(`Exported ${monthlyPayments.length} fee records as CSV.`);
+  };
+
+  const handleExportLedgerPdf = async () => {
+    if (!dbConnected || !gymProfile?.id) {
+      showToast('Connect backend database to generate Fee Ledger PDF.');
+      return;
+    }
+    setIsDownloadingLedgerPdf(true);
+    try {
+      const { blobUrl, fileName } = await downloadFeeLedgerPdf(gymProfile.id);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      showToast(`Downloaded ${fileName}`);
+    } catch (err) {
+      showToast(err.message || 'Could not generate Fee Ledger PDF.');
+    } finally {
+      setIsDownloadingLedgerPdf(false);
+    }
   };
 
   const handleToggleAuditLogs = async () => {
@@ -2303,6 +2329,15 @@ export default function GymDashboard({
                   <span className="px-3 py-1 rounded-lg bg-[#060b0e] border border-slate-800 text-slate-300">
                     UPI: ₹{upiIncome.toLocaleString()}
                   </span>
+                  <button
+                    type="button"
+                    onClick={handleExportLedgerPdf}
+                    disabled={isDownloadingLedgerPdf}
+                    className="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 border border-emerald-500/30 text-emerald-300 inline-flex items-center gap-1.5 transition-colors"
+                    title="Download monthly fee ledger as Adobe PDF"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> {isDownloadingLedgerPdf ? 'Generating PDF...' : 'Export PDF'}
+                  </button>
                   <button
                     type="button"
                     onClick={handleExportLedgerCsv}

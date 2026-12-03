@@ -12,6 +12,7 @@ const { getEndOfMonthDate, runRetentionCleanup } = require('../services/cleanupS
 const { getUploadAuthParams, deleteImageKitFiles } = require('../services/imagekitService');
 const { generateReceiptPdf } = require('../services/pdfReceiptService');
 const { generateMonthlyAttendancePdf } = require('../services/pdfAttendanceService');
+const { generateFeeLedgerPdf } = require('../services/pdfLedgerService');
 const { sendBillingNotification } = require('../services/billingNotificationService');
 const emailService = require('../services/emailService');
 
@@ -1954,6 +1955,81 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
 
     return sendPdfBufferResponse(res, pdfBuffer, fileName);
   } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /api/dashboard/gyms/:gymId/ledger/pdf
+ * Downloads the current calendar-month Fee Ledger as an A4 PDF
+ */
+exports.downloadFeeLedgerPdf = async (req, res) => {
+  try {
+    const { gymId } = req.params;
+    const gym = await Gym.findById(gymId);
+    if (!gym) {
+      return res.status(404).json({ success: false, message: 'Gym not found' });
+    }
+
+    const calendarMonth = getIstCalendarMonthRange();
+    const monthStartDate = new Date(`${calendarMonth.monthStartKey}T00:00:00+05:30`);
+    const ledgerDocs = await GymLedgerEntry.find({
+      gymId,
+      paymentDate: { $gte: monthStartDate }
+    })
+      .sort({ paymentDate: -1 })
+      .limit(2000);
+
+    let cashTotal = 0;
+    let upiTotal = 0;
+    const rows = ledgerDocs.map((entry) => {
+      const amount = Number(entry.amount || 0);
+      const mode = String(entry.mode || 'CASH').toUpperCase();
+      if (mode === 'UPI') upiTotal += amount;
+      else cashTotal += amount;
+
+      return {
+        receiptNo: entry.receiptNo || '',
+        dateLabel: formatDisplayDate(entry.paymentDate || entry.createdAt),
+        memberName: entry.memberName || 'Member',
+        rollNo: entry.rollNo || '',
+        planName: entry.planName || 'Membership',
+        mode,
+        amount
+      };
+    });
+
+    const totalAmount = cashTotal + upiTotal;
+    const generatedAtLabel = `${formatDisplayDate(new Date())}, ${formatAttendanceTime(new Date())} IST`;
+    const pdfBuffer = await generateFeeLedgerPdf({
+      gymName: gym.gymName,
+      city: gym.city,
+      monthLabel: calendarMonth.monthLabel,
+      monthStartLabel: calendarMonth.monthStartLabel,
+      monthEndLabel: calendarMonth.monthEndLabel,
+      generatedAtLabel,
+      summary: {
+        totalAmount,
+        cashTotal,
+        upiTotal,
+        count: rows.length
+      },
+      rows
+    });
+
+    const safeGymSlug =
+      String(gym.gymName || 'gym')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'gym';
+
+    return sendPdfBufferResponse(
+      res,
+      pdfBuffer,
+      `${safeGymSlug}-Ledger-${calendarMonth.shortLabel.replace(/\s+/g, '-')}.pdf`
+    );
+  } catch (error) {
+    console.error('[Fee Ledger PDF Error]:', error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };
