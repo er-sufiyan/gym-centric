@@ -5,7 +5,7 @@ const LEGACY_DUMMY_PHOTO_URLS = new Set([
   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&h=150&fit=crop&crop=faces'
 ]);
 
-function getInitials(name = '') {
+export function getMemberInitials(name = '') {
   const parts = String(name || '')
     .trim()
     .split(/\s+/)
@@ -15,13 +15,17 @@ function getInitials(name = '') {
   return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
 }
 
+export function sanitizeSafePhotoUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  return trimmed && !LEGACY_DUMMY_PHOTO_URLS.has(trimmed) ? trimmed : '';
+}
+
 export default function MemberAvatar({
   member,
   className = 'w-10 h-10 rounded-xl border border-slate-700',
   fallbackClassName = 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300 text-xs font-extrabold'
 }) {
-  const rawUrl = String(member?.photoUrl || '').trim();
-  const safeUrl = rawUrl && !LEGACY_DUMMY_PHOTO_URLS.has(rawUrl) ? rawUrl : '';
+  const safeUrl = sanitizeSafePhotoUrl(member?.photoUrl);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
@@ -44,7 +48,7 @@ export default function MemberAvatar({
       className={`${className} ${fallbackClassName} flex items-center justify-center flex-shrink-0 select-none`}
       aria-label={member?.name || 'Member'}
     >
-      {getInitials(member?.name)}
+      {getMemberInitials(member?.name)}
     </div>
   );
 }

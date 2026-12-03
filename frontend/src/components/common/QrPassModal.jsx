@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { X, Send, QrCode, Calendar, Clock, Download, Share2, CheckCircle2, XCircle, Flame } from 'lucide-react';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
-import MemberAvatar from './MemberAvatar';
+import MemberAvatar, { getMemberInitials, sanitizeSafePhotoUrl } from './MemberAvatar';
 import AttendanceMiniGrid from './AttendanceMiniGrid';
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -15,10 +15,49 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+async function loadCorsSafeAvatar(photoUrl) {
+  const safeUrl = sanitizeSafePhotoUrl(photoUrl);
+  if (!safeUrl) return null;
+
+  if (safeUrl.startsWith('data:')) {
+    try {
+      return { img: await loadImageElement(safeUrl), objectUrl: '' };
+    } catch {
+      return null;
+    }
+  }
+
+  // Fetch via CORS into a local blob URL so browser image cache never taints canvas.toBlob()
+  try {
+    const res = await fetch(safeUrl, { mode: 'cors', cache: 'no-store' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await loadImageElement(objectUrl);
+      return { img, objectUrl };
+    } catch {
+      URL.revokeObjectURL(objectUrl);
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function buildPassCardPng({ gymName, member, qrCodeValue, qrDataUrl }) {
   const canvas = document.createElement('canvas');
   canvas.width = 720;
-  canvas.height = 960;
+  canvas.height = 1040;
   const ctx = canvas.getContext('2d');
 
   // Background
@@ -26,7 +65,7 @@ async function buildPassCardPng({ gymName, member, qrCodeValue, qrDataUrl }) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Card surface
-  drawRoundedRect(ctx, 36, 36, 648, 888, 36);
+  drawRoundedRect(ctx, 36, 36, 648, 968, 36);
   ctx.fillStyle = '#0f172a';
   ctx.fill();
   ctx.lineWidth = 3;
@@ -42,60 +81,96 @@ async function buildPassCardPng({ gymName, member, qrCodeValue, qrDataUrl }) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 34px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText(String(gymName || 'GYMCENTRIC').toUpperCase(), 360, 110);
+  ctx.fillText(String(gymName || 'GYMCENTRIC').toUpperCase(), 360, 96);
 
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 18px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText('DIGITAL MEMBERSHIP PASS', 360, 144);
+  ctx.fillText('DIGITAL MEMBERSHIP PASS', 360, 128);
 
   // Divider
   ctx.strokeStyle = '#1e293b';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(80, 172);
-  ctx.lineTo(640, 172);
+  ctx.moveTo(80, 152);
+  ctx.lineTo(640, 152);
+  ctx.stroke();
+
+  // Member Photo / Initials Avatar (124x124 rounded square)
+  const avatarX = 298;
+  const avatarY = 172;
+  const avatarSize = 124;
+  const loadedAvatar = await loadCorsSafeAvatar(member.photoUrl);
+
+  drawRoundedRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 26);
+  ctx.fillStyle = '#0b1418';
+  ctx.fill();
+
+  if (loadedAvatar?.img) {
+    const img = loadedAvatar.img;
+    ctx.save();
+    drawRoundedRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 26);
+    ctx.clip();
+    // Object-cover center crop
+    const scale = Math.max(avatarSize / img.width, avatarSize / img.height);
+    const drawW = img.width * scale;
+    const drawH = img.height * scale;
+    const dx = avatarX + (avatarSize - drawW) / 2;
+    const dy = avatarY + (avatarSize - drawH) / 2;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.restore();
+    if (loadedAvatar.objectUrl) {
+      URL.revokeObjectURL(loadedAvatar.objectUrl);
+    }
+  } else {
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.fill();
+    ctx.fillStyle = '#34d399';
+    ctx.font = 'bold 42px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(getMemberInitials(member.name), 360, avatarY + avatarSize / 2 + 2);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  drawRoundedRect(ctx, avatarX, avatarY, avatarSize, avatarSize, 26);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#10b981';
   ctx.stroke();
 
   // Member Name, Roll No, Phone
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 38px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText(String(member.name || 'Member'), 360, 232);
+  ctx.font = 'bold 36px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.fillText(String(member.name || 'Member'), 360, 342);
 
   // Roll No pill
   const rollText = `Roll No: #${member.rollNo}`;
-  drawRoundedRect(ctx, 250, 252, 220, 40, 20);
+  drawRoundedRect(ctx, 250, 360, 220, 40, 20);
   ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
   ctx.fill();
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 20px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText(rollText, 360, 279);
+  ctx.fillText(rollText, 360, 387);
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '600 22px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText(`Phone: ${member.phone || '-'}`, 360, 328);
+  ctx.fillText(`Phone: ${member.phone || '-'}`, 360, 434);
 
   // White QR container
-  drawRoundedRect(ctx, 185, 360, 350, 350, 28);
+  drawRoundedRect(ctx, 185, 462, 350, 350, 28);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
   if (qrDataUrl) {
-    const qrImg = await new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = qrDataUrl;
-    });
-    ctx.drawImage(qrImg, 210, 385, 300, 300);
+    const qrImg = await loadImageElement(qrDataUrl);
+    ctx.drawImage(qrImg, 210, 487, 300, 300);
   }
 
   // Pass Code below QR
   ctx.fillStyle = '#64748b';
   ctx.font = '600 17px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText(qrCodeValue, 360, 748);
+  ctx.fillText(qrCodeValue, 360, 846);
 
   // Bottom details box
-  drawRoundedRect(ctx, 72, 776, 576, 114, 22);
+  drawRoundedRect(ctx, 72, 872, 576, 108, 22);
   ctx.fillStyle = '#060b0e';
   ctx.fill();
   ctx.strokeStyle = '#1e293b';
@@ -105,18 +180,18 @@ async function buildPassCardPng({ gymName, member, qrCodeValue, qrDataUrl }) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#64748b';
   ctx.font = 'bold 16px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText('SHIFT & PLAN', 102, 814);
+  ctx.fillText('SHIFT & PLAN', 102, 910);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 22px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText(`${member.shift} • ${member.planName}`, 102, 850);
+  ctx.fillText(`${member.shift} • ${member.planName}`, 102, 944);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#64748b';
   ctx.font = 'bold 16px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText('VALID UNTIL', 618, 814);
+  ctx.fillText('VALID UNTIL', 618, 910);
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 24px system-ui, -apple-system, Segoe UI, sans-serif';
-  ctx.fillText(String(member.expiryDate || '-'), 618, 850);
+  ctx.fillText(String(member.expiryDate || '-'), 618, 944);
 
   return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
 }
@@ -179,6 +254,9 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile, showA
   }, [
     isOpen,
     member?.id,
+    member?.name,
+    member?.phone,
+    member?.photoUrl,
     member?.expiryDate,
     member?.shift,
     member?.planName,
