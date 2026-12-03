@@ -1,5 +1,4 @@
 const Gym = require('../models/Gym');
-const GymPlan = require('../models/GymPlan');
 const SaasPayment = require('../models/SaasPayment');
 const LoginAttempt = require('../models/LoginAttempt');
 const bcrypt = require('bcryptjs');
@@ -7,13 +6,67 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const whatsappService = require('../services/whatsappService');
 const emailService = require('../services/emailService');
+const { getJwtSecret } = require('../middleware/authMiddleware');
 
 // Helper to generate JWT Token
 const generateToken = (id, role) => {
-  return jwt.sign({ id, role }, process.env.JWT_SECRET || 'gymcentric_jwt_secret', {
+  return jwt.sign({ id, role }, getJwtSecret(), {
     expiresIn: process.env.JWT_EXPIRES_IN || '30d'
   });
 };
+
+const generateCryptoOtp = () => String(crypto.randomInt(100000, 1000000));
+
+const timingSafeEqualText = (a = '', b = '') => {
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
+async function enforceSlidingRateLimit({ key, maxAttempts, windowMs, lockoutMs }) {
+  const now = Date.now();
+  const doc = await LoginAttempt.findOne({ key });
+
+  if (doc?.lockedUntil && new Date(doc.lockedUntil).getTime() > now) {
+    const retryAfterSeconds = Math.ceil((new Date(doc.lockedUntil).getTime() - now) / 1000);
+    return { blocked: true, retryAfterSeconds, doc };
+  }
+
+  return { blocked: false, now, doc, maxAttempts, windowMs, lockoutMs };
+}
+
+async function recordRateLimitedFailure({ key, doc, now, maxAttempts, windowMs, lockoutMs }) {
+  const recent = (doc?.failedTimestamps || []).filter((ts) => now - new Date(ts).getTime() <= windowMs);
+  recent.push(new Date(now));
+
+  if (recent.length >= maxAttempts) {
+    const lockedUntil = new Date(now + lockoutMs);
+    await LoginAttempt.findOneAndUpdate(
+      { key },
+      {
+        key,
+        failedTimestamps: recent,
+        lockedUntil,
+        expiresAt: new Date(now + lockoutMs + 5 * 60 * 1000)
+      },
+      { upsert: true, new: true }
+    );
+    return { locked: true, attemptsRemaining: 0, retryAfterSeconds: Math.ceil(lockoutMs / 1000) };
+  }
+
+  await LoginAttempt.findOneAndUpdate(
+    { key },
+    {
+      key,
+      failedTimestamps: recent,
+      lockedUntil: null,
+      expiresAt: new Date(now + Math.max(windowMs, lockoutMs))
+    },
+    { upsert: true, new: true }
+  );
+  return { locked: false, attemptsRemaining: maxAttempts - recent.length };
+}
 
 // Extract last 10 digits so "+91 98765 43210" and "9876543210" match seamlessly
 const extractLast10 = (raw = '') => String(raw || '').replace(/\D/g, '').slice(-10);
@@ -99,7 +152,9 @@ const dispatchOtpToGym = async (gym, otp) => {
     message = `6-digit OTP ready for ${gym.gymName} (${maskEmail(gym.email)})`;
   }
 
-  const includePreviewOtp = process.env.NODE_ENV !== 'production' || !dispatchedLive;
+  // Never expose preview OTP in production / Vercel responses even if dispatch falls back
+  const isProdRuntime = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+  const includePreviewOtp = !isProdRuntime && !dispatchedLive;
 
   return {
     channel,
@@ -143,6 +198,20 @@ exports.requestOtp = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number or email' });
     }
 
+    const sendKey = `otpSend:${isEmail ? rawIdentifier.toLowerCase() : extractLast10(rawIdentifier)}`;
+    const sendLimit = await enforceSlidingRateLimit({
+      key: sendKey,
+      maxAttempts: 6,
+      windowMs: 10 * 60 * 1000,
+      lockoutMs: 10 * 60 * 1000
+    });
+    if (sendLimit.blocked) {
+      return res.status(429).json({
+        success: false,
+        message: `Too many OTP requests. Please wait ${Math.ceil(sendLimit.retryAfterSeconds / 60)} minute(s) before trying again.`
+      });
+    }
+
     const gym = await findGymByIdentifier(rawIdentifier);
     if (!gym) {
       return res.status(404).json({
@@ -152,7 +221,9 @@ exports.requestOtp = async (req, res) => {
       });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    await recordRateLimitedFailure({ key: sendKey, ...sendLimit });
+
+    const otp = generateCryptoOtp();
     gym.otp = otp;
     gym.otpExpiry = new Date(Date.now() + 5 * 60 * 1000);
     await gym.save({ validateBeforeSave: false });
@@ -201,7 +272,7 @@ exports.loginWithPassword = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Incorrect password' });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateCryptoOtp();
     gym.otp = otp;
     gym.otpExpiry = new Date(Date.now() + 5 * 60 * 1000);
     await gym.save({ validateBeforeSave: false });
@@ -239,18 +310,49 @@ exports.verifyOtp = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please provide mobile/email and OTP' });
     }
 
+    const clientIp = req.ip || 'unknown';
+    const normId = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : extractLast10(rawIdentifier) || rawIdentifier;
+    const verifyKey = `otpVerify:${clientIp}:${normId}`;
+    const rateState = await enforceSlidingRateLimit({
+      key: verifyKey,
+      maxAttempts: 5,
+      windowMs: 5 * 60 * 1000,
+      lockoutMs: 15 * 60 * 1000
+    });
+    if (rateState.blocked) {
+      return res.status(429).json({
+        success: false,
+        message: `Too many wrong OTP attempts. Please wait ${Math.ceil(rateState.retryAfterSeconds / 60)} minute(s) or request a new OTP.`
+      });
+    }
+
     const gym = await findGymByIdentifier(rawIdentifier, '+otp +otpExpiry');
 
     if (!gym) {
+      await recordRateLimitedFailure({ key: verifyKey, ...rateState });
       return res.status(404).json({ success: false, message: 'Gym not found' });
     }
 
-    if (!gym.otp || gym.otp !== otp.trim()) {
+    if (!gym.otp || !timingSafeEqualText(gym.otp, String(otp).trim())) {
+      const failRes = await recordRateLimitedFailure({ key: verifyKey, ...rateState });
+      if (failRes.locked) {
+        gym.otp = undefined;
+        gym.otpExpiry = undefined;
+        await gym.save({ validateBeforeSave: false });
+        return res.status(429).json({
+          success: false,
+          message: 'Too many invalid OTP attempts. OTP invalidated — please request a new one after 15 minutes.'
+        });
+      }
       return res.status(400).json({ success: false, message: 'Invalid OTP entered' });
     }
 
     if (new Date() > new Date(gym.otpExpiry)) {
       return res.status(400).json({ success: false, message: 'OTP has expired. Please request a new one.' });
+    }
+
+    if (rateState.doc) {
+      await LoginAttempt.deleteOne({ key: verifyKey });
     }
 
     gym.otp = undefined;
@@ -283,12 +385,29 @@ exports.resendOtp = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Mobile number or email is required' });
     }
 
+    const isEmail = rawIdentifier.includes('@');
+    const sendKey = `otpSend:${isEmail ? rawIdentifier.toLowerCase() : extractLast10(rawIdentifier) || rawIdentifier}`;
+    const sendLimit = await enforceSlidingRateLimit({
+      key: sendKey,
+      maxAttempts: 6,
+      windowMs: 10 * 60 * 1000,
+      lockoutMs: 10 * 60 * 1000
+    });
+    if (sendLimit.blocked) {
+      return res.status(429).json({
+        success: false,
+        message: `Too many OTP requests. Please wait ${Math.ceil(sendLimit.retryAfterSeconds / 60)} minute(s) before trying again.`
+      });
+    }
+
     const gym = await findGymByIdentifier(rawIdentifier);
     if (!gym) {
       return res.status(404).json({ success: false, message: 'Gym owner not found' });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    await recordRateLimitedFailure({ key: sendKey, ...sendLimit });
+
+    const otp = generateCryptoOtp();
     gym.otp = otp;
     gym.otpExpiry = new Date(Date.now() + 5 * 60 * 1000);
     await gym.save({ validateBeforeSave: false });
@@ -344,7 +463,7 @@ exports.register = async (req, res) => {
       });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateCryptoOtp();
     const formattedPhone = formatDisplayPhone(phone);
     const cleanCity = (city || 'India').trim();
 
@@ -424,11 +543,8 @@ exports.getMe = async (req, res) => {
 exports.adminLogin = async (req, res) => {
   try {
     const { password } = req.body;
-    const rawIp =
-      (req.headers['x-forwarded-for'] && String(req.headers['x-forwarded-for']).split(',')[0].trim()) ||
-      req.ip ||
-      'unknown';
-    const rateKey = `admin:${rawIp}`;
+    const clientIp = req.ip || 'unknown';
+    const rateKey = `admin:${clientIp}`;
     const now = Date.now();
     const ONE_MINUTE_MS = 60 * 1000;
     const LOCKOUT_MS = 15 * 60 * 1000;

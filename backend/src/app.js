@@ -9,6 +9,17 @@ const dashboardRoutes = require('./routes/dashboardRoutes');
 
 const app = express();
 
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+// Basic defensive security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
 // CORS configuration (supports comma-separated FRONTEND_URL or open '*' fallback)
 const allowedOrigins = (process.env.FRONTEND_URL || '')
   .split(',')
@@ -21,14 +32,14 @@ app.use(
       if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
-      return callback(null, true);
+      return callback(new Error('Origin not allowed by CORS'));
     },
     credentials: true
   })
 );
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Serve uploaded files statically
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));

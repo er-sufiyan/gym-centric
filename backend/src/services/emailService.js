@@ -1,5 +1,18 @@
 const nodemailer = require('nodemailer');
 
+function escapeHtml(val = '') {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeHeaderText(val = '') {
+  return String(val || '').replace(/[\r\n"]/g, ' ').trim();
+}
+
 class EmailService {
   createTransporter() {
     const user = (process.env.SMTP_USER || '').trim();
@@ -29,11 +42,16 @@ class EmailService {
 
     const transporter = this.createTransporter();
     if (!transporter) {
-      console.log(`[EMAIL SERVICE - SIMULATION] OTP ${otp} for ${cleanEmail} (${gymName})`);
+      if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+        console.log(`[EMAIL SERVICE - SIMULATION] OTP ${otp} for ${cleanEmail} (${gymName})`);
+      }
       return { success: true, mode: 'DEVELOPMENT_SIMULATION' };
     }
 
     const fromAddress = (process.env.SMTP_FROM || process.env.SMTP_USER).trim();
+    const safeOwnerName = escapeHtml(ownerName);
+    const safeGymName = escapeHtml(gymName);
+    const safeOtp = escapeHtml(otp);
 
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#060b0e; color:#e2e8f0; padding:32px 20px;">
@@ -45,10 +63,10 @@ class EmailService {
             Gym Owner Login Verification
           </div>
           <p style="font-size:14px; color:#cbd5e1; line-height:1.5; margin:0 0 16px;">
-            Hi <strong>${ownerName}</strong>, use this 6-digit OTP to sign in and manage <strong>${gymName}</strong>:
+            Hi <strong>${safeOwnerName}</strong>, use this 6-digit OTP to sign in and manage <strong>${safeGymName}</strong>:
           </p>
           <div style="background:#060b0e; border:1px solid rgba(34,211,238,0.4); border-radius:14px; padding:18px; text-align:center; margin:20px 0;">
-            <span style="font-size:32px; font-weight:900; letter-spacing:8px; color:#22d3ee;">${otp}</span>
+            <span style="font-size:32px; font-weight:900; letter-spacing:8px; color:#22d3ee;">${safeOtp}</span>
           </div>
           <p style="font-size:12px; color:#94a3b8; margin:0;">
             This code expires in <strong>5 minutes</strong>. Do not share it with anyone.
@@ -61,7 +79,7 @@ class EmailService {
       await transporter.sendMail({
         from: `"GymCentric" <${fromAddress}>`,
         to: cleanEmail,
-        subject: `GymCentric OTP: ${otp} (Valid for 5 minutes)`,
+        subject: `GymCentric OTP: ${safeHeaderText(otp)} (Valid for 5 minutes)`,
         text: `Hi ${ownerName}, your 6-digit GymCentric OTP for ${gymName} is ${otp}. Valid for 5 minutes.`,
         html
       });
@@ -113,21 +131,25 @@ class EmailService {
     }
 
     const fromAddress = (process.env.SMTP_FROM || process.env.SMTP_USER).trim();
+    const safeGymName = escapeHtml(gymName);
+    const safeMemberName = escapeHtml(memberName);
+    const safeHeadline = escapeHtml(headline);
+    const headerGymName = safeHeaderText(gymName);
     const text = `Hi ${memberName}, ${headline} at ${gymName}. Please renew your subscription to continue uninterrupted gym access.`;
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#060b0e; color:#e2e8f0; padding:32px 20px;">
         <div style="max-width:480px; margin:0 auto; background:#0b1418; border:1px solid #1e293b; border-radius:20px; padding:28px;">
           <div style="font-size:18px; font-weight:800; color:#ffffff; margin-bottom:4px;">
-            ${gymName}<span style="color:#22d3ee;">.</span>
+            ${safeGymName}<span style="color:#22d3ee;">.</span>
           </div>
           <div style="display:inline-block; margin-top:6px; padding:4px 10px; border-radius:999px; font-size:10px; font-weight:800; letter-spacing:1.5px; color:${accent}; border:1px solid ${accent};">
             ${badge}
           </div>
           <h2 style="font-size:20px; font-weight:800; color:#ffffff; margin:18px 0 10px;">
-            ${headline}
+            ${safeHeadline}
           </h2>
           <p style="font-size:14px; color:#cbd5e1; line-height:1.55; margin:0 0 16px;">
-            Hi <strong>${memberName}</strong>, please renew your gym subscription at <strong>${gymName}</strong> to keep your membership active without interruption.
+            Hi <strong>${safeMemberName}</strong>, please renew your gym subscription at <strong>${safeGymName}</strong> to keep your membership active without interruption.
           </p>
           <p style="font-size:12px; color:#94a3b8; margin:0;">
             Visit the gym desk or contact your gym owner to renew your plan.
@@ -138,9 +160,9 @@ class EmailService {
 
     try {
       await transporter.sendMail({
-        from: `"${gymName}" <${fromAddress}>`,
+        from: `"${headerGymName}" <${fromAddress}>`,
         to: cleanEmail,
-        subject: `${gymName}: ${headline} — Please renew`,
+        subject: `${headerGymName}: ${safeHeaderText(headline)} — Please renew`,
         text,
         html
       });
@@ -167,12 +189,12 @@ class EmailService {
     }
 
     const fromAddress = (process.env.SMTP_FROM || process.env.SMTP_USER).trim();
-    const gymName = opts.gymName || 'GymCentric';
+    const gymName = safeHeaderText(opts.gymName || 'GymCentric');
     const isStatusChange =
       opts.type === 'STATUS_CHANGE_ACTIVE' || opts.type === 'STATUS_CHANGE_EXPIRED';
     const subject = isStatusChange
       ? `${gymName}: Membership Status Update (${opts.type === 'STATUS_CHANGE_ACTIVE' ? 'ACTIVE' : 'INACTIVE'})`
-      : `${gymName}: Official Fee Receipt #${opts.receiptNo || ''}`;
+      : `${gymName}: Official Fee Receipt #${safeHeaderText(opts.receiptNo || '')}`;
 
     const text = isStatusChange
       ? `Hi ${opts.memberName}, your membership status at ${gymName} has been updated. Please see the attached PDF notice.`

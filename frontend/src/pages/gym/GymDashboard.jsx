@@ -1093,7 +1093,12 @@ export default function GymDashboard({
       return;
     }
     const headers = ['Receipt No', 'Date', 'Member Name', 'Roll No', 'Plan', 'Mode', 'Amount (INR)'];
-    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escapeCsv = (val) => {
+      const str = String(val ?? '');
+      // Prevent spreadsheet formula injection (=, +, -, @, tab, CR)
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = monthlyPayments.map((p) =>
       [
         p.receiptNo || '',

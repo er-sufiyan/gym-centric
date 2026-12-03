@@ -14,7 +14,7 @@ const AUTH_BASE = API_BASE.replace(/\/dashboard\/?$/, '/auth');
 export const ADMIN_SESSION_KEY = 'gymcentric_admin_session';
 export const OWNER_SESSION_KEY = 'gymcentric_owner_session';
 
-export function getActiveAuthToken() {
+function getActiveAuthToken() {
   if (typeof window === 'undefined') return '';
   const isAdmin = window.location.pathname.toLowerCase().startsWith('/admin');
   const storageKey = isAdmin ? ADMIN_SESSION_KEY : OWNER_SESSION_KEY;
@@ -206,7 +206,7 @@ export const apiMarkMemberReminderSent = (gymId, memberId, milestone) =>
     body: JSON.stringify({ milestone })
   });
 
-export const apiGetImageKitAuth = (gymId) =>
+const apiGetImageKitAuth = (gymId) =>
   request(`/gyms/${gymId}/imagekit-auth`);
 
 export const apiMemberCheckIn = (gymId, payload) =>
@@ -342,25 +342,6 @@ export async function apiPublicMobileCheckIn(payload) {
     throw new Error(data.message || 'Attendance check-in failed');
   }
   return data;
-}
-
-/**
- * Download a PDF receipt for an existing payment record.
- * Returns a Blob URL that can be used to trigger a download.
- */
-export async function downloadReceiptPdf(gymId, paymentId) {
-  const token = getActiveAuthToken();
-  const res = await fetch(`${API_BASE}/gyms/${gymId}/payments/${paymentId}/receipt-pdf`, {
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    }
-  });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.message || `PDF download failed (${res.status})`);
-  }
-  const { blob } = await extractValidatedPdfBlob(res, 'Receipt.pdf');
-  return URL.createObjectURL(blob);
 }
 
 /**

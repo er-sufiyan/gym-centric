@@ -776,10 +776,21 @@ exports.createGymOwner = async (req, res) => {
       saasPlan = 'PRO',
       duration = '1_MONTH',
       paymentMode = 'UPI',
-      password = 'admin123'
-    } = req.body;
+      password
+    } = req.body || {};
 
-    const existing = await Gym.findOne({ phone: phone.trim() });
+    const cleanGymName = String(gymName || '').trim();
+    const cleanOwnerName = String(ownerName || '').trim();
+    const cleanPhone = String(phone || '').trim();
+
+    if (!cleanGymName || !cleanOwnerName || cleanPhone.replace(/\D/g, '').length < 10) {
+      return res.status(400).json({
+        success: false,
+        message: 'Gym Name, Owner Name, and a valid 10-digit phone number are required.'
+      });
+    }
+
+    const existing = await Gym.findOne({ phone: cleanPhone });
     if (existing) {
       return res.status(400).json({ success: false, message: 'A gym with this phone number already exists' });
     }
@@ -791,19 +802,24 @@ exports.createGymOwner = async (req, res) => {
       'PRO+': { '10_DAYS': 0, '1_MONTH': 5000, '3_MONTHS': 12500, '6_MONTHS': 22500, '1_YEAR': 40000 }
     };
     const resolvedPlan = ['BASE', 'PRO', 'PRO+'].includes(saasPlan) ? saasPlan : 'PRO';
+    const resolvedMode = String(paymentMode).toUpperCase() === 'CASH' ? 'CASH' : 'UPI';
 
     const days = durationMap[duration] || 30;
     const amount = priceMap[resolvedPlan]?.[duration] ?? 2000;
     const validUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    const resolvedPassword =
+      password && String(password).length >= 6
+        ? String(password)
+        : `otp_${cleanPhone.replace(/\D/g, '').slice(-10)}_${crypto.randomBytes(4).toString('hex')}`;
 
     const gym = await Gym.create({
-      gymName: gymName.trim(),
-      ownerName: ownerName.trim(),
-      phone: phone.trim(),
-      email: (email || '').trim(),
-      city: (city || 'India').trim(),
-      address: (address || city || 'India').trim(),
-      password,
+      gymName: cleanGymName,
+      ownerName: cleanOwnerName,
+      phone: cleanPhone,
+      email: String(email || '').trim().toLowerCase(),
+      city: String(city || 'India').trim(),
+      address: String(address || city || 'India').trim(),
+      password: resolvedPassword,
       saasPlan: resolvedPlan,
       attendanceQrToken: crypto.randomBytes(12).toString('hex'),
       validUntil,
@@ -818,7 +834,7 @@ exports.createGymOwner = async (req, res) => {
       ownerName: gym.ownerName,
       invoiceNo,
       amount,
-      mode: paymentMode,
+      mode: resolvedMode,
       notes: `New ${resolvedPlan} Onboarding (${duration.replace('_', ' ')})`,
       paymentDate: new Date()
     });
@@ -947,7 +963,13 @@ exports.updateGymPlan = async (req, res) => {
  */
 exports.recordSaasPayment = async (req, res) => {
   try {
-    const { gymId, amount, mode = 'UPI', notes = 'Platform Subscription Fee' } = req.body;
+    const { gymId, amount, mode = 'UPI', notes = 'Platform Subscription Fee' } = req.body || {};
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'A valid positive payment amount is required.' });
+    }
+    const resolvedMode = String(mode).toUpperCase() === 'CASH' ? 'CASH' : 'UPI';
+
     const gym = await Gym.findById(gymId);
     if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
 
@@ -957,8 +979,8 @@ exports.recordSaasPayment = async (req, res) => {
       gymName: gym.gymName,
       ownerName: gym.ownerName,
       invoiceNo,
-      amount: Number(amount),
-      mode,
+      amount: parsedAmount,
+      mode: resolvedMode,
       notes,
       paymentDate: new Date()
     });
@@ -1272,12 +1294,22 @@ exports.deleteMember = async (req, res) => {
  */
 exports.createGymPlan = async (req, res) => {
   try {
-    const { name, price, durationDays = 30 } = req.body;
+    const { name, price, durationDays = 30 } = req.body || {};
+    const cleanName = String(name || '').trim();
+    const parsedPrice = Number(price);
+    const parsedDays = Number(durationDays);
+    if (!cleanName || !Number.isFinite(parsedPrice) || parsedPrice < 0 || !Number.isFinite(parsedDays) || parsedDays < 1) {
+      return res.status(400).json({
+        success: false,
+        message: 'Plan name, valid non-negative price, and duration (at least 1 day) are required.'
+      });
+    }
+
     const plan = await GymPlan.create({
       gymId: req.params.gymId,
-      name: name.trim(),
-      price: Number(price),
-      durationDays: Number(durationDays)
+      name: cleanName,
+      price: parsedPrice,
+      durationDays: parsedDays
     });
 
     return res.status(201).json({ success: true, plan: serializePlan(plan) });
@@ -1304,7 +1336,17 @@ exports.deleteGymPlan = async (req, res) => {
 exports.recordMemberPayment = async (req, res) => {
   try {
     const { gymId } = req.params;
-    const { memberId, amount, mode = 'CASH', extendDays = 30, notes = 'Membership Renewal' } = req.body;
+    const { memberId, amount, mode = 'CASH', extendDays = 30, notes = 'Membership Renewal' } = req.body || {};
+
+    const parsedAmount = Number(amount);
+    const parsedExtendDays = Number(extendDays);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !Number.isFinite(parsedExtendDays) || parsedExtendDays < 1) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid positive fee amount and extension days (at least 1) are required.'
+      });
+    }
+    const resolvedMode = String(mode).toUpperCase() === 'UPI' ? 'UPI' : 'CASH';
 
     const member = await Member.findOne({ _id: memberId, gymId });
     if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
@@ -1313,7 +1355,7 @@ exports.recordMemberPayment = async (req, res) => {
     const existingExpiry = member.expiryDate ? new Date(member.expiryDate) : now;
     // Stack new plan days onto remaining active days instead of overwriting them
     const baseDate = existingExpiry.getTime() > now.getTime() ? existingExpiry : now;
-    const nextExpiry = new Date(baseDate.getTime() + Number(extendDays) * 24 * 60 * 60 * 1000);
+    const nextExpiry = new Date(baseDate.getTime() + parsedExtendDays * 24 * 60 * 60 * 1000);
     const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const gym = await Gym.findById(gymId).select('gymName');
@@ -1326,8 +1368,8 @@ exports.recordMemberPayment = async (req, res) => {
       memberName: member.name,
       rollNo: member.rollNo,
       planName: notes,
-      amount: Number(amount),
-      mode,
+      amount: parsedAmount,
+      mode: resolvedMode,
       date: formatDisplayDate(now),
       validUntil: formatDisplayDate(nextExpiry),
       receiptNo

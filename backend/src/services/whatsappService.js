@@ -6,7 +6,7 @@ class WhatsAppService {
    * e.g. "9876543210" -> "919876543210"
    */
   formatPhone(phone) {
-    let clean = phone.replace(/[^0-9]/g, '');
+    let clean = String(phone || '').replace(/[^0-9]/g, '');
     if (clean.length === 10) {
       clean = '91' + clean; // Default to India country code 91
     }
@@ -20,10 +20,12 @@ class WhatsAppService {
     const formattedPhone = this.formatPhone(phone);
     const message = `🔐 *GymCentric Login Verification*\n\nYour 6-digit OTP is: *${otp}*\n\nValid for 5 minutes. Do not share this code with anyone.`;
 
-    console.log(`\n========================================`);
-    console.log(`[WHATSAPP SERVICE] OTP Dispatch to ${formattedPhone}`);
-    console.log(`OTP Code: ${otp}`);
-    console.log(`========================================\n`);
+    if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+      console.log(`\n========================================`);
+      console.log(`[WHATSAPP SERVICE] OTP Dispatch to ${formattedPhone}`);
+      console.log(`OTP Code: ${otp}`);
+      console.log(`========================================\n`);
+    }
 
     // If Meta Cloud API is configured in .env, send live WhatsApp message
     if (process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) {

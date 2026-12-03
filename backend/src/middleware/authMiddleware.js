@@ -1,6 +1,19 @@
 const jwt = require('jsonwebtoken');
 const Gym = require('../models/Gym');
 
+const FALLBACK_DEV_JWT_SECRET = 'gymcentric_jwt_secret';
+
+function getJwtSecret() {
+  const configured = (process.env.JWT_SECRET || '').trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    console.warn('[SECURITY WARNING] JWT_SECRET is not set in production environment!');
+  }
+  return FALLBACK_DEV_JWT_SECRET;
+}
+
+exports.getJwtSecret = getJwtSecret;
+
 /**
  * Middleware to protect private routes with JWT
  */
@@ -16,7 +29,7 @@ exports.protect = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'gymcentric_jwt_secret');
+    const decoded = jwt.verify(token, getJwtSecret());
 
     if (decoded.role === 'SUPER_ADMIN' && decoded.id === 'superadmin') {
       req.gym = {
@@ -53,7 +66,7 @@ exports.optionalAuth = async (req, res, next) => {
   if (!token) return next();
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'gymcentric_jwt_secret');
+    const decoded = jwt.verify(token, getJwtSecret());
     if (decoded.role === 'SUPER_ADMIN' && decoded.id === 'superadmin') {
       req.gym = { id: 'superadmin', _id: 'superadmin', role: 'SUPER_ADMIN' };
     } else {
