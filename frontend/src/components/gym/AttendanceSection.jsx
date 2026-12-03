@@ -335,7 +335,18 @@ export default function AttendanceSection({
     }
     if (selectedDate !== 'ALL' && rec.dateKey !== selectedDate) return;
     prevLatestLogIdRef.current = rec.id;
-    setLogs((prev) => (prev.some((item) => item.id === rec.id) ? prev : [rec, ...prev]));
+    setLogs((prev) => {
+      const mId = String(rec.memberId || '');
+      const cleaned = prev.filter((item) => {
+        if (item.id === rec.id) return false;
+        // One status per day: if GRANTED arrives, clear same-day DENIED; if DENIED arrives, replace older DENIED
+        if (String(item.memberId || '') === mId && item.dateKey === rec.dateKey && item.status === 'DENIED') {
+          return false;
+        }
+        return true;
+      });
+      return [rec, ...cleaned];
+    });
   }, [lastDeskScan, selectedDate, soundEnabled]);
 
   // Clear old attendance logs immediately when a member renews or buys a new plan

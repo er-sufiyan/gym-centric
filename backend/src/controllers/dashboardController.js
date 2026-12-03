@@ -1199,6 +1199,16 @@ exports.toggleMemberStatus = async (req, res) => {
     }
     await member.save();
 
+    if (member.status === 'ACTIVE') {
+      // Clear stale paused/expired denial from today once member is reactivated
+      await Attendance.deleteMany({
+        gymId: req.params.gymId,
+        memberId: member._id,
+        dateKey: getIstDateKey(),
+        status: 'DENIED'
+      });
+    }
+
     AuditLog.create({
       gymId: req.params.gymId,
       actorRole: req.gym?.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'GYM_OWNER',
@@ -1343,6 +1353,16 @@ exports.recordMemberPayment = async (req, res) => {
     member.lastInteractionDate = now;
     member.totalCheckIns = 0;
     await member.save();
+
+    if (member.status === 'ACTIVE') {
+      // Clear stale paused/expired denial from today once member is reactivated
+      await Attendance.deleteMany({
+        gymId: req.params.gymId,
+        memberId: member._id,
+        dateKey: getIstDateKey(),
+        status: 'DENIED'
+      });
+    }
 
     const [payment, ledgerEntry] = await Promise.all([
       Payment.create({
@@ -1499,6 +1519,28 @@ function serializeAttendance(a) {
   };
 }
 
+/**
+ * Ensures each member has at most one clean daily status entry per dateKey:
+ * if GRANTED exists for (memberId, dateKey), suppress earlier DENIED rows from the same day.
+ */
+function collapseSameDayAttendanceLogs(docs = []) {
+  const grantedDayKeys = new Set();
+  docs.forEach((d) => {
+    if (d.status === 'GRANTED') {
+      grantedDayKeys.add(`${String(d.memberId)}|${d.dateKey}`);
+    }
+  });
+  const seenDeniedDayKeys = new Set();
+  return docs.filter((d) => {
+    if (d.status !== 'DENIED') return true;
+    const key = `${String(d.memberId)}|${d.dateKey}`;
+    if (grantedDayKeys.has(key)) return false;
+    if (seenDeniedDayKeys.has(key)) return false;
+    seenDeniedDayKeys.add(key);
+    return true;
+  });
+}
+
 async function ensureGymAttendanceToken(gym) {
   if (gym.attendanceQrToken && gym.attendanceQrToken.trim()) {
     return gym.attendanceQrToken.trim();
@@ -1643,20 +1685,23 @@ async function processMemberAttendanceCheckIn({
       await member.save();
     }
     const reason = member.status === 'INACTIVE' ? 'Membership Paused' : 'Membership Expired';
-    const record = await Attendance.create({
-      gymId,
-      memberId: member._id,
-      memberName: member.name,
-      rollNo: member.rollNo,
-      phone: member.phone || '',
-      shift: member.shift || 'MORNING',
-      planName: member.planName || '',
-      dateKey,
-      checkedInAt: now,
-      source,
-      status: 'DENIED',
-      reason
-    });
+    const record = await Attendance.findOneAndUpdate(
+      { gymId, memberId: member._id, dateKey, status: 'DENIED' },
+      {
+        $set: {
+          memberName: member.name,
+          rollNo: member.rollNo,
+          phone: member.phone || '',
+          shift: member.shift || 'MORNING',
+          planName: member.planName || '',
+          checkedInAt: now,
+          source,
+          status: 'DENIED',
+          reason
+        }
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
     return {
       access: 'DENIED',
       action: 'IN',
@@ -1808,6 +1853,14 @@ async function processMemberAttendanceCheckIn({
   member.lastInteractionDate = new Date();
   await member.save();
 
+  // Replace any earlier same-day DENIED entry so the member shows one clean GRANTED record for this day
+  await Attendance.deleteMany({
+    gymId,
+    memberId: member._id,
+    dateKey,
+    status: 'DENIED'
+  });
+
   const record = await Attendance.create({
     gymId,
     memberId: member._id,
@@ -1949,17 +2002,19 @@ exports.getGymAttendance = async (req, res) => {
     const requestedDate = String(req.query?.date || '').trim();
     const dateKey = requestedDate || calendarMonth.todayKey;
 
-    let docs = [];
+    let rawDocs = [];
     if (dateKey === 'ALL') {
-      docs = await Attendance.find({
+      rawDocs = await Attendance.find({
         gymId,
         dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
       })
         .sort({ checkedInAt: -1 })
         .limit(2000);
     } else if (dateKey >= calendarMonth.monthStartKey && dateKey <= calendarMonth.monthEndKey) {
-      docs = await Attendance.find({ gymId, dateKey }).sort({ checkedInAt: -1 }).limit(500);
+      rawDocs = await Attendance.find({ gymId, dateKey }).sort({ checkedInAt: -1 }).limit(500);
     }
+
+    const docs = collapseSameDayAttendanceLogs(rawDocs);
 
     const todayGrantedCount =
       dateKey === calendarMonth.todayKey
@@ -2209,12 +2264,14 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
       ? { gymId, dateKey: requestedDate }
       : { gymId, dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey } };
 
-    const [docs, allGymMembers] = await Promise.all([
+    const [rawPdfDocs, allGymMembers] = await Promise.all([
       Attendance.find(query).sort({ checkedInAt: 1 }).limit(5000),
       isDaily
         ? Promise.resolve([])
         : Member.find({ gymId }).select('name rollNo shift planName')
     ]);
+
+    const docs = collapseSameDayAttendanceLogs(rawPdfDocs);
 
     const grantedLogs = docs.filter((d) => d.status === 'GRANTED');
     const deniedLogs = docs.filter((d) => d.status === 'DENIED');
