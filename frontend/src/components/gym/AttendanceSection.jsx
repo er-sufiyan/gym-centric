@@ -21,7 +21,9 @@ import {
   Maximize2,
   Minimize2,
   BarChart3,
-  Trash2
+  Trash2,
+  LogOut,
+  X
 } from 'lucide-react';
 import MemberAvatar from '../common/MemberAvatar';
 import MonthlyResetBanner from '../common/MonthlyResetBanner';
@@ -174,17 +176,23 @@ export default function AttendanceSection({
   onOpenDeskScanner,
   onRequestAttendanceMark,
   onRemoveAttendance,
+  onCheckOutAttendance,
   onSelectMember,
   onRenewMember,
   lastDeskScan,
   clearedMemberSignal,
   removedAttendanceSignal,
+  updatedAttendanceSignal,
   showToast,
   onCountChange,
   onTodayAttendanceSync
 }) {
   const todayDateKey = getTodayDateKey();
   const [selectedDate, setSelectedDate] = useState(getTodayDateKey);
+  const [checkOutModal, setCheckOutModal] = useState(null); // { entry, memberObj }
+  const [checkOutTimeInput, setCheckOutTimeInput] = useState(getCurrentIstTimeInput);
+  const [checkOutError, setCheckOutError] = useState('');
+  const [isSavingCheckOut, setIsSavingCheckOut] = useState(false);
   const [viewMode, setViewMode] = useState('logs'); // 'logs' | 'monthly' | 'absent'
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'GRANTED' | 'DENIED'
@@ -353,6 +361,35 @@ export default function AttendanceSection({
       setPeakHour(removedAttendanceSignal.peakHour || null);
     }
   }, [removedAttendanceSignal]);
+
+  // Update log row live when owner saves a manual check-out
+  useEffect(() => {
+    const rec = updatedAttendanceSignal?.record;
+    if (!rec?.id) return;
+    setLogs((prev) => prev.map((item) => (item.id === rec.id ? { ...item, ...rec } : item)));
+  }, [updatedAttendanceSignal]);
+
+  const openManualCheckOutModal = (entry, memberObj = null) => {
+    if (!entry?.id || !onCheckOutAttendance) return;
+    setCheckOutModal({ entry, memberObj });
+    setCheckOutTimeInput(getCurrentIstTimeInput());
+    setCheckOutError('');
+  };
+
+  const handleConfirmManualCheckOut = async (e) => {
+    e.preventDefault();
+    if (!checkOutModal?.entry || !onCheckOutAttendance) return;
+    setCheckOutError('');
+    setIsSavingCheckOut(true);
+    try {
+      await onCheckOutAttendance(checkOutModal.entry, checkOutModal.memberObj, checkOutTimeInput);
+      setCheckOutModal(null);
+    } catch (err) {
+      setCheckOutError(err?.message || 'Failed to save manual check-out.');
+    } finally {
+      setIsSavingCheckOut(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -1251,9 +1288,24 @@ export default function AttendanceSection({
                                 In {m.todayCheckInTime} → Out {m.todayCheckOutTime}
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300">
-                                In Gym • {m.todayCheckInTime}
-                              </span>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300">
+                                  In Gym • {m.todayCheckInTime}
+                                </span>
+                                {m.todayAttendance?.[0]?.id && onCheckOutAttendance && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openManualCheckOutModal(m.todayAttendance[0], m);
+                                    }}
+                                    className="px-2 py-0.5 rounded-full bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/35 text-cyan-200 text-[10px] font-bold inline-flex items-center gap-1"
+                                    title="Member forgot to tap OUT? Fill manual check-out time"
+                                  >
+                                    <LogOut className="w-2.5 h-2.5" /> Out
+                                  </button>
+                                )}
+                              </div>
                             )
                           ) : (
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400">
@@ -1329,6 +1381,10 @@ export default function AttendanceSection({
                             <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-extrabold">
                               IN GYM
                             </span>
+                          ) : log.status === 'GRANTED' ? (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] font-extrabold">
+                              Out: Null
+                            </span>
                           ) : null}
                         </p>
                         <p className="text-[10px] text-slate-500">
@@ -1346,7 +1402,7 @@ export default function AttendanceSection({
                         </span>
                       </td>
                       <td className="py-3.5 px-6 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <span
                             className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                               log.status === 'GRANTED'
@@ -1356,6 +1412,19 @@ export default function AttendanceSection({
                           >
                             {log.status}
                           </span>
+                          {log.status === 'GRANTED' && !log.checkOutTimeLabel && onCheckOutAttendance && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openManualCheckOutModal(log, memberObj);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+                              title="Member forgot to check out? Fill manual OUT time"
+                            >
+                              <LogOut className="w-3 h-3" /> Out
+                            </button>
+                          )}
                           {log.status === 'GRANTED' && onRemoveAttendance && (
                             <button
                               type="button"
@@ -1547,8 +1616,25 @@ export default function AttendanceSection({
                             >
                               {log.status}
                             </span>
-                            <p className="text-xs font-bold text-slate-300 mt-1">{log.timeLabel}</p>
+                            <p className="text-xs font-bold text-slate-300 mt-1">
+                              In {log.timeLabel}
+                              {log.checkOutTimeLabel ? (
+                                <span className="text-cyan-300"> → Out {log.checkOutTimeLabel}</span>
+                              ) : log.status === 'GRANTED' && log.dateKey !== todayDateKey ? (
+                                <span className="text-slate-500"> • Out: Null</span>
+                              ) : null}
+                            </p>
                           </div>
+                          {log.status === 'GRANTED' && !log.checkOutTimeLabel && onCheckOutAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => openManualCheckOutModal(log, mObj)}
+                              className="px-2.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                              title="Fill manual check-out time"
+                            >
+                              <LogOut className="w-3.5 h-3.5" /> Out
+                            </button>
+                          )}
                           {log.status === 'GRANTED' && onRemoveAttendance && (
                             <button
                               type="button"
@@ -1566,6 +1652,81 @@ export default function AttendanceSection({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Check-Out Modal for Owners (when member forgets to tap OUT) */}
+      {checkOutModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="w-full max-w-sm bg-[#0b1418] border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <LogOut className="w-4 h-4 text-cyan-400" />
+                <h4 className="text-sm font-extrabold text-white">Manual Check-Out (OUT)</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCheckOutModal(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmManualCheckOut} className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-[#060b0e] border border-slate-800 space-y-1">
+                <p className="font-bold text-white">
+                  {checkOutModal.memberObj?.name || checkOutModal.entry.memberName}{' '}
+                  <span className="text-slate-400">
+                    (#{checkOutModal.memberObj?.rollNo || checkOutModal.entry.rollNo})
+                  </span>
+                </p>
+                <p className="text-[11px] text-emerald-300 font-semibold">
+                  Checked In: {checkOutModal.entry.timeLabel} • {checkOutModal.entry.dateKey}
+                </p>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">
+                  Select Check-Out Time (IST)
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={checkOutTimeInput}
+                  onChange={(e) => setCheckOutTimeInput(e.target.value)}
+                  className="w-full bg-[#060b0e] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-400"
+                />
+                <p className="text-[10px] text-slate-500 mt-1.5">
+                  Daily checkout window resets at 12:00 AM midnight. Past missed check-outs show as{' '}
+                  <span className="text-slate-300 font-semibold">Out: Null</span> until filled.
+                </p>
+              </div>
+
+              {checkOutError && (
+                <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 font-semibold">
+                  {checkOutError}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCheckOutModal(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingCheckOut}
+                  className="flex-1 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-[#060b0e] font-extrabold inline-flex items-center justify-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  {isSavingCheckOut ? 'Saving...' : 'Save Check-Out'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

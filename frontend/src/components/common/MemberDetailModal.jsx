@@ -19,7 +19,8 @@ import {
   Mail,
   Activity,
   Flame,
-  AlertTriangle
+  AlertTriangle,
+  LogOut
 } from 'lucide-react';
 import MemberAvatar from './MemberAvatar';
 import AttendanceMiniGrid from './AttendanceMiniGrid';
@@ -46,13 +47,47 @@ export default function MemberDetailModal({
   showAttendanceStatus = false,
   onMarkAttendance,
   onRemoveAttendance,
+  onCheckOutAttendance,
   isMarkingAttendance = false
 }) {
   const [expandedMonthIdx, setExpandedMonthIdx] = useState(null);
+  const [checkOutEntry, setCheckOutEntry] = useState(null);
+  const [checkOutTimeInput, setCheckOutTimeInput] = useState('');
+  const [checkOutError, setCheckOutError] = useState('');
+  const [isSavingCheckOut, setIsSavingCheckOut] = useState(false);
 
   useEffect(() => {
     setExpandedMonthIdx(null);
+    setCheckOutEntry(null);
+    setCheckOutError('');
   }, [member?.id, isOpen]);
+
+  const openInlineCheckOut = (entry) => {
+    const nowIst = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(new Date());
+    setCheckOutEntry(entry);
+    setCheckOutTimeInput(nowIst);
+    setCheckOutError('');
+  };
+
+  const submitInlineCheckOut = async (e) => {
+    e.preventDefault();
+    if (!checkOutEntry || !onCheckOutAttendance) return;
+    setCheckOutError('');
+    setIsSavingCheckOut(true);
+    try {
+      await onCheckOutAttendance(checkOutEntry, member, checkOutTimeInput);
+      setCheckOutEntry(null);
+    } catch (err) {
+      setCheckOutError(err?.message || 'Failed to save check-out time.');
+    } finally {
+      setIsSavingCheckOut(false);
+    }
+  };
   const reminderInfo = useMemo(
     () => (member ? getMemberExpiryReminder(member, gymName) : null),
     [member, gymName]
@@ -312,11 +347,21 @@ export default function MemberDetailModal({
                                 ? ` → Out ${entry.checkOutTimeLabel}${entry.durationLabel ? ` (${entry.durationLabel})` : ''}`
                                 : ' • In Gym'}{' '}
                               •{' '}
-                              {entry.source === 'MOBILE_QR'
-                                ? 'Mobile QR'
-                                : entry.source === 'MANUAL'
-                                ? 'Manual'
-                                : 'Desk Scan'}
+                                {entry.source === 'MOBILE_QR'
+                                  ? 'Mobile QR'
+                                  : entry.source === 'MANUAL'
+                                  ? 'Manual'
+                                  : 'Desk Scan'}
+                              {onCheckOutAttendance && entry.id && !entry.checkOutTimeLabel && (
+                                <button
+                                  type="button"
+                                  onClick={() => openInlineCheckOut(entry)}
+                                  className="ml-1 px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 font-bold text-[9px] transition-colors"
+                                  title="Member forgot to tap OUT? Fill manual check-out time"
+                                >
+                                  Mark Out
+                                </button>
+                              )}
                               {onRemoveAttendance && entry.id && (
                                 <button
                                   type="button"
@@ -330,6 +375,40 @@ export default function MemberDetailModal({
                             </span>
                           ))}
                         </div>
+                      )}
+                      {checkOutEntry && (
+                        <form
+                          onSubmit={submitInlineCheckOut}
+                          className="mt-2 p-2.5 rounded-xl bg-slate-900 border border-cyan-500/35 flex flex-wrap items-center gap-2 text-xs"
+                        >
+                          <span className="text-[11px] font-bold text-cyan-300 flex items-center gap-1">
+                            <LogOut className="w-3.5 h-3.5" /> Out Time:
+                          </span>
+                          <input
+                            type="time"
+                            required
+                            value={checkOutTimeInput}
+                            onChange={(e) => setCheckOutTimeInput(e.target.value)}
+                            className="bg-[#060b0e] border border-slate-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-cyan-400"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isSavingCheckOut}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-[#060b0e] font-extrabold text-[11px]"
+                          >
+                            {isSavingCheckOut ? 'Saving...' : 'Save Out'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCheckOutEntry(null)}
+                            className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                          {checkOutError && (
+                            <p className="w-full text-[11px] text-rose-400 font-semibold">{checkOutError}</p>
+                          )}
+                        </form>
                       )}
                     </div>
                   ) : (
@@ -555,6 +634,8 @@ export default function MemberDetailModal({
                                               → Out {h.checkOutTimeLabel}
                                               {h.durationLabel ? ` (${h.durationLabel})` : ''}
                                             </span>
+                                          ) : h.missedCheckOut ? (
+                                            <span className="text-slate-400"> • Out: Null</span>
                                           ) : null}
                                         </span>
                                       </div>

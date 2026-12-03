@@ -411,6 +411,8 @@ function generateMonthlyAttendancePdf(data = {}) {
 
             const timeWindowText = log.checkOutTimeLabel
               ? `${log.timeLabel || '--'} -> ${log.checkOutTimeLabel}`
+              : log.missedCheckOut
+              ? `${log.timeLabel || '--'} -> Null`
               : String(log.timeLabel || '--');
 
             doc.font('Helvetica').fontSize(7.6).fillColor('#334155');

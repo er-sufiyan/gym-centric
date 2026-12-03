@@ -54,6 +54,7 @@ import {
   apiMarkMemberReminderSent,
   apiGetAuditLogs,
   apiGetGymAttendance,
+  apiManualCheckOutAttendance,
   apiDeleteGymAttendance,
   apiMemberCheckIn,
   downloadFeeLedgerPdf,
@@ -96,6 +97,7 @@ export default function GymDashboard({
   const [lastAttendanceScan, setLastAttendanceScan] = useState(null);
   const [clearedMemberSignal, setClearedMemberSignal] = useState(null);
   const [removedAttendanceSignal, setRemovedAttendanceSignal] = useState(null);
+  const [updatedAttendanceSignal, setUpdatedAttendanceSignal] = useState(null);
   const [isMarkingAttendance, setIsMarkingAttendance] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -688,6 +690,75 @@ export default function GymDashboard({
       date: displayDate,
       removedTimeLabel: entry.timeLabel || 'Today'
     });
+  };
+
+  const handleManualCheckOut = async (entry, memberObj = null, customTime = '') => {
+    if (!entry?.id) return null;
+    const matchedMember =
+      memberObj ||
+      members.find((m) => String(m.id) === String(entry.memberId)) || {
+        id: entry.memberId,
+        name: entry.memberName || 'Member',
+        rollNo: entry.rollNo || ''
+      };
+
+    if (dbConnected && gymProfile?.id) {
+      const res = await apiManualCheckOutAttendance(gymProfile.id, entry.id, customTime);
+      if (res?.member) {
+        setMembers((prev) => prev.map((m) => (m.id === res.member.id ? res.member : m)));
+        setSelectedDetailMember((prev) => (prev && prev.id === res.member.id ? res.member : prev));
+      }
+      if (res?.attendanceRecord) {
+        setUpdatedAttendanceSignal({ record: res.attendanceRecord, at: Date.now() });
+      }
+      const outTime = res?.attendanceRecord?.checkOutTimeLabel || 'now';
+      showToast(`Checked out ${matchedMember.name} (#${matchedMember.rollNo}) at ${outTime}.`);
+      return res;
+    }
+
+    const outLabel = customTime
+      ? (() => {
+          const [h, m] = String(customTime).split(':').map(Number);
+          const suffix = h >= 12 ? 'pm' : 'am';
+          const h12 = h % 12 === 0 ? 12 : h % 12;
+          return `${String(h12).padStart(2, '0')}:${String(m || 0).padStart(2, '0')} ${suffix}`;
+        })()
+      : new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+    const updatedRec = {
+      ...entry,
+      checkedOutAt: new Date().toISOString(),
+      checkOutTimeLabel: outLabel,
+      isCheckedOut: true,
+      missedCheckOut: false
+    };
+
+    setMembers((prev) =>
+      prev.map((m) => {
+        if (m.id !== matchedMember.id) return m;
+        const nextToday = (m.todayAttendance || []).map((t) => (t.id === entry.id ? updatedRec : t));
+        const latest = nextToday[0] || null;
+        return {
+          ...m,
+          todayCheckOutTime: latest?.checkOutTimeLabel || m.todayCheckOutTime || '',
+          todaySessionStatus: 'CHECKED_OUT',
+          todayAttendance: nextToday
+        };
+      })
+    );
+    setSelectedDetailMember((prev) =>
+      prev && prev.id === matchedMember.id
+        ? {
+            ...prev,
+            todayCheckOutTime: outLabel,
+            todaySessionStatus: 'CHECKED_OUT',
+            todayAttendance: (prev.todayAttendance || []).map((t) => (t.id === entry.id ? updatedRec : t))
+          }
+        : prev
+    );
+    setUpdatedAttendanceSignal({ record: updatedRec, at: Date.now() });
+    showToast(`Checked out ${matchedMember.name} at ${outLabel}.`);
+    return { success: true, attendanceRecord: updatedRec };
   };
 
   const handleCreatePlan = async (e) => {
@@ -2169,11 +2240,13 @@ export default function GymDashboard({
                 handleAttendanceScan(member, '', options?.source || 'MANUAL', options)
               }
               onRemoveAttendance={handleRemoveAttendance}
+              onCheckOutAttendance={handleManualCheckOut}
               onSelectMember={setSelectedDetailMember}
               onRenewMember={openPayForMember}
               lastDeskScan={lastAttendanceScan}
               clearedMemberSignal={clearedMemberSignal}
               removedAttendanceSignal={removedAttendanceSignal}
+              updatedAttendanceSignal={updatedAttendanceSignal}
               showToast={showToast}
               onCountChange={setAttendanceCount}
               onTodayAttendanceSync={syncTodayAttendanceOntoMembers}
@@ -3015,6 +3088,7 @@ export default function GymDashboard({
           isProPlusPlan ? (member) => handleAttendanceScan(member, '', 'MANUAL') : undefined
         }
         onRemoveAttendance={isProPlusPlan ? handleRemoveAttendance : undefined}
+        onCheckOutAttendance={isProPlusPlan ? handleManualCheckOut : undefined}
         onSendReceipt={(payment, member) => {
           setSelectedDetailMember(null);
           openMemberReceipt(payment, member);

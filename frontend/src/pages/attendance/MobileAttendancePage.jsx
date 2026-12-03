@@ -242,7 +242,9 @@ export default function MobileAttendancePage() {
 
                     <h2 className="text-lg font-extrabold text-white">
                       {isDenied
-                        ? 'Access Denied'
+                        ? checkInResult.alreadyVisitedToday
+                          ? 'Already Visited Today • Access Denied'
+                          : 'Access Denied'
                         : isNotCheckedIn
                         ? checkInResult.alreadyCheckedOut
                           ? 'Already Checked Out'
@@ -256,7 +258,9 @@ export default function MobileAttendancePage() {
 
                     <p className="text-xs text-slate-300 leading-relaxed">
                       {isDenied
-                        ? `${checkInResult.reason || 'Membership inactive'}. Please contact your gym owner to renew.`
+                        ? checkInResult.alreadyVisitedToday
+                          ? checkInResult.reason
+                          : `${checkInResult.reason || 'Membership inactive'}. Please contact your gym owner to renew.`
                         : isNotCheckedIn
                         ? checkInResult.reason
                         : isAlreadyIn
@@ -264,7 +268,7 @@ export default function MobileAttendancePage() {
                         : isOutAction
                         ? `Check-out recorded at ${checkInResult.checkOutTimeLabel}${
                             checkInResult.durationLabel ? ` (${checkInResult.durationLabel})` : ''
-                          }. See you next workout!`
+                          }. Session resets after 12:00 AM.`
                         : `Check-in time saved at ${checkInResult.timeLabel}. Tap OUT when you leave!`}
                     </p>
 
@@ -323,7 +327,16 @@ export default function MobileAttendancePage() {
                     {checkInResult.member?.name} (#{checkInResult.member?.rollNo})
                   </span>
                 </div>
-                {checkInResult.timeLabel && (
+                {checkInResult.alreadyVisitedToday && checkInResult.previousSession && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-rose-300 font-semibold">Today&apos;s Completed Visit</span>
+                    <span className="font-bold text-slate-200">
+                      In {checkInResult.previousSession.inTimeLabel} → Out{' '}
+                      {checkInResult.previousSession.outTimeLabel} (Resets 12:00 AM)
+                    </span>
+                  </div>
+                )}
+                {checkInResult.timeLabel && !checkInResult.alreadyVisitedToday && (
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400 flex items-center gap-1">
                       <LogIn className="w-3.5 h-3.5 text-emerald-400" /> Check-In Time (IN)
@@ -467,8 +480,9 @@ export default function MobileAttendancePage() {
                   className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
                 <p className="text-[11px] text-slate-500 mt-1.5">
-                  Tap <strong className="text-emerald-400">IN</strong> when you arrive and{' '}
-                  <strong className="text-cyan-400">OUT</strong> when you leave.
+                  Any shift time before <strong className="text-slate-300">12:00 AM</strong> (1 visit/day) — tap{' '}
+                  <strong className="text-emerald-400">IN</strong> on entry &amp;{' '}
+                  <strong className="text-cyan-400">OUT</strong> when leaving.
                 </p>
               </div>
 
@@ -479,7 +493,7 @@ export default function MobileAttendancePage() {
                     isCurrentlyInGym
                       ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
                       : liveStatus?.sessionStatus === 'CHECKED_OUT'
-                      ? 'bg-slate-800/60 border-slate-700 text-slate-200'
+                      ? 'bg-amber-500/10 border-amber-500/35 text-amber-200'
                       : 'bg-[#060b0e] border-slate-800 text-slate-300'
                   }`}
                 >
@@ -499,12 +513,12 @@ export default function MobileAttendancePage() {
                     </div>
                   ) : liveStatus?.sessionStatus === 'CHECKED_OUT' ? (
                     <div>
-                      <p className="font-bold text-emerald-300">
-                        Last Session: In {liveStatus.checkInTimeLabel} → Out {liveStatus.checkOutTimeLabel}
+                      <p className="font-extrabold text-amber-300">
+                        Visited Today: In {liveStatus.checkInTimeLabel} → Out {liveStatus.checkOutTimeLabel}
                         {liveStatus.durationLabel ? ` (${liveStatus.durationLabel})` : ''}
                       </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        {liveStatus.name} (#{liveStatus.rollNo}) • Tap IN for a new visit.
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        {liveStatus.name} (#{liveStatus.rollNo}) • Daily limit (1/day) done — resets after 12:00 AM. Contact gym owner for extra entry.
                       </p>
                     </div>
                   ) : (

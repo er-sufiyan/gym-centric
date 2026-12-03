@@ -146,6 +146,12 @@ export const apiMemberCheckIn = (gymId, payload) =>
 export const apiGetGymAttendance = (gymId, dateKey = '') =>
   request(`/gyms/${gymId}/attendance${dateKey ? `?date=${encodeURIComponent(dateKey)}` : ''}`);
 
+export const apiManualCheckOutAttendance = (gymId, attendanceId, customTime = '') =>
+  request(`/gyms/${gymId}/attendance/${attendanceId}/check-out`, {
+    method: 'PATCH',
+    body: JSON.stringify({ customTime })
+  });
+
 export const apiDeleteGymAttendance = (gymId, attendanceId, whatsappConfirmed = true) =>
   request(`/gyms/${gymId}/attendance/${attendanceId}`, {
     method: 'DELETE',

@@ -1469,6 +1469,8 @@ exports.getImageKitAuth = async (req, res) => {
 };
 
 function serializeAttendance(a) {
+  const todayIstKey = getIstDateKey();
+  const isMissedOut = Boolean(a.status === 'GRANTED' && !a.checkedOutAt && String(a.dateKey || '') < todayIstKey);
   return {
     id: String(a._id),
     gymId: String(a.gymId),
@@ -1487,6 +1489,7 @@ function serializeAttendance(a) {
     checkOutTimeLabel: a.checkedOutAt ? formatAttendanceTime(a.checkedOutAt) : '',
     durationLabel: a.checkedInAt && a.checkedOutAt ? formatDurationMinutes(a.checkedInAt, a.checkedOutAt) : '',
     isCheckedOut: Boolean(a.checkedOutAt),
+    missedCheckOut: isMissedOut,
     source: a.source || 'MOBILE_QR',
     checkOutSource: a.checkOutSource || '',
     status: a.status || 'GRANTED',
@@ -1580,13 +1583,12 @@ async function processMemberAttendanceCheckIn({
   const isExpiredByDate = daysLeft <= 0;
 
   if (normalizedAction === 'OUT') {
-    const recentWindowStart = new Date(now.getTime() - 18 * 60 * 60 * 1000);
     const openRecord = await Attendance.findOne({
       gymId,
       memberId: member._id,
+      dateKey,
       status: 'GRANTED',
-      checkedOutAt: null,
-      checkedInAt: { $gte: recentWindowStart }
+      checkedOutAt: null
     }).sort({ checkedInAt: -1 });
 
     if (openRecord) {
@@ -1665,6 +1667,66 @@ async function processMemberAttendanceCheckIn({
     };
   }
 
+  // Enforce 1 self-check-in per calendar day (resets after 12:00 AM IST) on Mobile QR.
+  // Gym owner can still grant special manual/desk override if contacted by the member.
+  if (source === 'MOBILE_QR') {
+    const closedTodayRecord = await Attendance.findOne({
+      gymId,
+      memberId: member._id,
+      dateKey,
+      status: 'GRANTED',
+      checkedOutAt: { $ne: null }
+    }).sort({ checkedInAt: -1 });
+
+    if (closedTodayRecord) {
+      const visitedHour = getIstHour(closedTodayRecord.checkedInAt);
+      const sessionPeriod = visitedHour >= 4 && visitedHour < 13 ? 'morning' : 'earlier';
+      const inTime = formatAttendanceTime(closedTodayRecord.checkedInAt);
+      const outTime = formatAttendanceTime(closedTodayRecord.checkedOutAt);
+      const deniedMsg = `You already came today (${sessionPeriod} at ${inTime}, Out: ${outTime}). Access Denied — contact your gym owner to access again. Your session resets after 12:00 AM.`;
+
+      const recentDenied = await Attendance.findOne({
+        gymId,
+        memberId: member._id,
+        dateKey,
+        status: 'DENIED',
+        checkedInAt: { $gte: new Date(now.getTime() - 10 * 60 * 1000) }
+      }).sort({ checkedInAt: -1 });
+
+      const deniedRecord =
+        recentDenied ||
+        (await Attendance.create({
+          gymId,
+          memberId: member._id,
+          memberName: member.name,
+          rollNo: member.rollNo,
+          phone: member.phone || '',
+          shift: member.shift || 'MORNING',
+          planName: member.planName || '',
+          dateKey,
+          checkedInAt: now,
+          source,
+          status: 'DENIED',
+          reason: `Already came ${sessionPeriod} (${inTime})`
+        }));
+
+      return {
+        access: 'DENIED',
+        action: 'IN',
+        alreadyMarked: false,
+        alreadyVisitedToday: true,
+        previousSession: {
+          inTimeLabel: inTime,
+          outTimeLabel: outTime,
+          durationLabel: formatDurationMinutes(closedTodayRecord.checkedInAt, closedTodayRecord.checkedOutAt)
+        },
+        reason: deniedMsg,
+        member,
+        record: deniedRecord
+      };
+    }
+  }
+
   // Block duplicate check-in if member already checked in today and hasn't checked out yet
   const openTodayRecord = await Attendance.findOne({
     gymId,
@@ -1679,7 +1741,7 @@ async function processMemberAttendanceCheckIn({
       access: 'GRANTED',
       action: 'IN',
       alreadyMarked: true,
-      reason: `You already checked in at ${formatAttendanceTime(openTodayRecord.checkedInAt)}. Tap OUT when you leave.`,
+      reason: `You already checked in at ${formatAttendanceTime(openTodayRecord.checkedInAt)}. Tap OUT when you leave (1 check-in/day, resets at 12:00 AM).`,
       member,
       record: openTodayRecord
     };
@@ -1930,6 +1992,87 @@ exports.getGymAttendance = async (req, res) => {
       hourlyStats,
       peakHour,
       logs: docs.map(serializeAttendance)
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * PATCH /api/dashboard/gyms/:gymId/attendance/:attendanceId/check-out
+ * Allows gym owner to manually fill/update check-out time if a member forgot to tap OUT (PRO+)
+ */
+exports.manualCheckOutAttendanceRecord = async (req, res) => {
+  try {
+    const { gymId, attendanceId } = req.params;
+    const { customTime = '' } = req.body || {};
+
+    const gym = await Gym.findById(gymId).select('saasPlan gymName');
+    if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
+    if (gym.saasPlan !== 'PRO+') {
+      return res.status(403).json({
+        success: false,
+        message: 'Attendance management is available on the PRO+ plan.'
+      });
+    }
+
+    const record = await Attendance.findOne({ _id: attendanceId, gymId });
+    if (!record) {
+      return res.status(404).json({ success: false, message: 'Attendance record not found.' });
+    }
+    if (record.status !== 'GRANTED') {
+      return res.status(400).json({
+        success: false,
+        message: 'Check-out can only be recorded for granted check-ins.'
+      });
+    }
+
+    let checkOutDate = new Date();
+    const cleanedTime = String(customTime || '').trim();
+    if (cleanedTime) {
+      const match = cleanedTime.match(/^(\d{1,2}):(\d{2})$/);
+      if (!match) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid check-out time.' });
+      }
+      const hh = Number(match[1]);
+      const mm = Number(match[2]);
+      if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid check-out time.' });
+      }
+      const targetDateKey = record.dateKey || getIstDateKey(record.checkedInAt);
+      const parsed = new Date(`${targetDateKey}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+05:30`);
+      if (Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid check-out time.' });
+      }
+      checkOutDate = parsed;
+    }
+
+    if (checkOutDate.getTime() < new Date(record.checkedInAt).getTime()) {
+      return res.status(400).json({
+        success: false,
+        message: `Check-out time cannot be earlier than check-in time (${formatAttendanceTime(record.checkedInAt)}).`
+      });
+    }
+
+    record.checkedOutAt = checkOutDate;
+    record.checkOutSource = 'MANUAL';
+    await record.save();
+
+    const member = await Member.findOne({ _id: record.memberId, gymId });
+    if (member) {
+      member.lastInteractionDate = new Date();
+      await member.save();
+    }
+
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      member ? fetchMemberAttendanceLogs(gymId, member._id) : Promise.resolve([]),
+      getGymPlanDurationLookup(gymId)
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      attendanceRecord: serializeAttendance(record),
+      member: member ? serializeMember(member, memberLogs, planDurationLookup) : null
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -2360,14 +2503,13 @@ exports.getPublicMemberAttendanceStatus = async (req, res) => {
 
     const now = new Date();
     const dateKey = getIstDateKey(now);
-    const recentWindowStart = new Date(now.getTime() - 18 * 60 * 60 * 1000);
 
     const openRecord = await Attendance.findOne({
       gymId: gym._id,
       memberId: member._id,
+      dateKey,
       status: 'GRANTED',
-      checkedOutAt: null,
-      checkedInAt: { $gte: recentWindowStart }
+      checkedOutAt: null
     })
       .sort({ checkedInAt: -1 })
       .lean();
@@ -2467,6 +2609,8 @@ exports.publicMobileCheckIn = async (req, res) => {
       access: result.access,
       action: result.action || 'IN',
       alreadyMarked: Boolean(result.alreadyMarked),
+      alreadyVisitedToday: Boolean(result.alreadyVisitedToday),
+      previousSession: result.previousSession || null,
       notCheckedIn: Boolean(result.notCheckedIn),
       alreadyCheckedOut: Boolean(result.alreadyCheckedOut),
       shiftMismatch: Boolean(result.record?.shiftMismatch),
