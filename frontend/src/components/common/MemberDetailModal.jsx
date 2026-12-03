@@ -294,7 +294,11 @@ export default function MemberDetailModal({
                     <div className="space-y-1">
                       <p className="text-xs font-extrabold text-emerald-400 flex items-center gap-1.5">
                         <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                        Marked Present Today at {member.todayCheckInTime}
+                        {member.todayCheckOutTime
+                          ? `Checked Out Today • In: ${member.todayCheckInTime} → Out: ${member.todayCheckOutTime}${
+                              member.todayDurationLabel ? ` (${member.todayDurationLabel})` : ''
+                            }`
+                          : `In Gym Today • Checked In at ${member.todayCheckInTime}`}
                       </p>
                       {Array.isArray(member.todayAttendance) && member.todayAttendance.length > 0 && (
                         <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
@@ -303,7 +307,11 @@ export default function MemberDetailModal({
                               key={entry.id || idx}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-300"
                             >
-                              {entry.timeLabel} •{' '}
+                              In {entry.timeLabel}
+                              {entry.checkOutTimeLabel
+                                ? ` → Out ${entry.checkOutTimeLabel}${entry.durationLabel ? ` (${entry.durationLabel})` : ''}`
+                                : ' • In Gym'}{' '}
+                              •{' '}
                               {entry.source === 'MOBILE_QR'
                                 ? 'Mobile QR'
                                 : entry.source === 'MANUAL'
@@ -539,7 +547,16 @@ export default function MemberDetailModal({
                                             ? 'Manual'
                                             : 'Desk Scan'}
                                         </span>
-                                        <span className="font-bold text-emerald-300">{h.timeLabel}</span>
+                                        <span className="font-bold text-emerald-300">
+                                          In {h.timeLabel}
+                                          {h.checkOutTimeLabel ? (
+                                            <span className="text-cyan-300">
+                                              {' '}
+                                              → Out {h.checkOutTimeLabel}
+                                              {h.durationLabel ? ` (${h.durationLabel})` : ''}
+                                            </span>
+                                          ) : null}
+                                        </span>
                                       </div>
                                     </div>
                                   ))}

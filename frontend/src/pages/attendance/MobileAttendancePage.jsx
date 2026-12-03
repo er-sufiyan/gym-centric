@@ -10,9 +10,15 @@ import {
   UserCheck,
   RefreshCw,
   AlertTriangle,
-  Flame
+  Flame,
+  LogIn,
+  LogOut
 } from 'lucide-react';
-import { apiGetPublicAttendanceGymInfo, apiPublicMobileCheckIn } from '../../services/api';
+import {
+  apiGetPublicAttendanceGymInfo,
+  apiGetPublicMemberAttendanceStatus,
+  apiPublicMobileCheckIn
+} from '../../services/api';
 
 const SAVED_MEMBER_PREFIX = 'gymcentric_mobile_attendance_';
 
@@ -37,7 +43,9 @@ export default function MobileAttendancePage() {
   });
 
   const [identifier, setIdentifier] = useState(() => remembered?.rollNo || '');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [liveStatus, setLiveStatus] = useState(null);
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState(''); // 'IN' | 'OUT' | ''
   const [submitError, setSubmitError] = useState('');
   const [checkInResult, setCheckInResult] = useState(null);
 
@@ -68,8 +76,36 @@ export default function MobileAttendancePage() {
     };
   }, [gymId, token]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  // Auto-detect whether this member already checked in (IN) so OUT option is ready immediately
+  useEffect(() => {
+    const cleaned = identifier.trim();
+    if (!gymId || !token || !gymInfo || !cleaned || checkInResult) {
+      if (!cleaned) setLiveStatus(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsCheckingStatus(true);
+      try {
+        const res = await apiGetPublicMemberAttendanceStatus(gymId, token, cleaned);
+        if (!cancelled) {
+          setLiveStatus(res?.found ? res.member : null);
+        }
+      } catch {
+        if (!cancelled) setLiveStatus(null);
+      } finally {
+        if (!cancelled) setIsCheckingStatus(false);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [gymId, token, gymInfo, identifier, checkInResult]);
+
+  const submitAttendanceAction = async (action = 'IN') => {
     const cleaned = identifier.trim();
     if (!cleaned) {
       setSubmitError('Please enter your Roll No. or registered mobile number.');
@@ -77,14 +113,28 @@ export default function MobileAttendancePage() {
     }
 
     setSubmitError('');
-    setIsSubmitting(true);
+    setSubmittingAction(action);
     try {
       const res = await apiPublicMobileCheckIn({
         gymId,
         token,
-        identifier: cleaned
+        identifier: cleaned,
+        action
       });
       setCheckInResult(res);
+
+      if (res?.member) {
+        setLiveStatus({
+          name: res.member.name,
+          rollNo: res.member.rollNo,
+          status: res.member.status,
+          sessionStatus: res.member.todaySessionStatus,
+          isCheckedInNow: res.member.todaySessionStatus === 'IN_GYM',
+          checkInTimeLabel: res.member.todayCheckInTime || res.timeLabel || '',
+          checkOutTimeLabel: res.member.todayCheckOutTime || res.checkOutTimeLabel || '',
+          durationLabel: res.member.todayDurationLabel || res.durationLabel || ''
+        });
+      }
 
       if (storageKey && res?.member?.rollNo) {
         const nextRemembered = {
@@ -99,15 +149,22 @@ export default function MobileAttendancePage() {
         }
       }
     } catch (err) {
-      setSubmitError(err?.message || 'Unable to mark attendance. Please try again.');
+      setSubmitError(err?.message || 'Unable to save attendance. Please try again.');
     } finally {
-      setIsSubmitting(false);
+      setSubmittingAction('');
     }
+  };
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    const defaultAction = liveStatus?.isCheckedInNow ? 'OUT' : 'IN';
+    submitAttendanceAction(defaultAction);
   };
 
   const handleSwitchMember = () => {
     setRemembered(null);
     setIdentifier('');
+    setLiveStatus(null);
     setCheckInResult(null);
     setSubmitError('');
     if (storageKey) {
@@ -119,6 +176,8 @@ export default function MobileAttendancePage() {
     }
   };
 
+  const isCurrentlyInGym = Boolean(liveStatus?.isCheckedInNow);
+
   return (
     <div className="min-h-screen bg-[#060b0e] text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-[#0b1418] border border-slate-800 rounded-3xl shadow-2xl overflow-hidden">
@@ -129,7 +188,7 @@ export default function MobileAttendancePage() {
           </div>
           <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-emerald-400">
-              Mobile QR Attendance
+              Mobile QR Attendance • IN / OUT
             </p>
             <h1 className="text-lg font-extrabold text-white truncate">
               {gymInfo?.gymName || 'GymCentric Check-In'}
@@ -152,42 +211,110 @@ export default function MobileAttendancePage() {
             </div>
           ) : checkInResult ? (
             <div className="space-y-4">
-              <div
-                className={`p-5 rounded-2xl border text-center space-y-2 ${
-                  checkInResult.access === 'GRANTED'
-                    ? 'bg-emerald-500/10 border-emerald-500/40'
-                    : 'bg-rose-500/10 border-rose-500/40'
-                }`}
-              >
-                {checkInResult.access === 'GRANTED' ? (
-                  <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
-                ) : (
-                  <XCircle className="w-12 h-12 text-rose-400 mx-auto" />
-                )}
+              {(() => {
+                const isOutAction = checkInResult.action === 'OUT';
+                const isNotCheckedIn = checkInResult.access === 'NOT_CHECKED_IN';
+                const isDenied = checkInResult.access === 'DENIED';
+                const isAlreadyIn =
+                  checkInResult.access === 'GRANTED' && !isOutAction && checkInResult.alreadyMarked;
 
-                <h2 className="text-lg font-extrabold text-white">
-                  {checkInResult.access === 'GRANTED'
-                    ? checkInResult.alreadyMarked
-                      ? 'Already Checked In'
-                      : 'Attendance Saved!'
-                    : 'Access Denied'}
-                </h2>
+                return (
+                  <div
+                    className={`p-5 rounded-2xl border text-center space-y-2 ${
+                      isDenied
+                        ? 'bg-rose-500/10 border-rose-500/40'
+                        : isAlreadyIn || isNotCheckedIn
+                        ? 'bg-amber-500/10 border-amber-500/40'
+                        : isOutAction
+                        ? 'bg-cyan-500/10 border-cyan-500/40'
+                        : 'bg-emerald-500/10 border-emerald-500/40'
+                    }`}
+                  >
+                    {isDenied ? (
+                      <XCircle className="w-12 h-12 text-rose-400 mx-auto" />
+                    ) : isAlreadyIn || isNotCheckedIn ? (
+                      <AlertCircle className="w-12 h-12 text-amber-400 mx-auto" />
+                    ) : isOutAction ? (
+                      <LogOut className="w-12 h-12 text-cyan-400 mx-auto" />
+                    ) : (
+                      <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
+                    )}
 
-                <p className="text-xs text-slate-300">
-                  {checkInResult.access === 'GRANTED'
-                    ? checkInResult.alreadyMarked
-                      ? `Your check-in was already recorded at ${checkInResult.timeLabel}.`
-                      : `Check-in time saved at ${checkInResult.timeLabel}. Have a great workout!`
-                    : `${checkInResult.reason || 'Membership inactive'}. Please contact your gym owner to renew.`}
-                </p>
+                    <h2 className="text-lg font-extrabold text-white">
+                      {isDenied
+                        ? 'Access Denied'
+                        : isNotCheckedIn
+                        ? checkInResult.alreadyCheckedOut
+                          ? 'Already Checked Out'
+                          : 'Not Checked In Yet'
+                        : isAlreadyIn
+                        ? 'You Already Checked In'
+                        : isOutAction
+                        ? 'Checked Out (OUT)!'
+                        : 'Checked In (IN)!'}
+                    </h2>
 
-                {checkInResult.access === 'GRANTED' && checkInResult.shiftMismatch && checkInResult.shiftWarning && (
-                  <div className="mt-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[11px] font-semibold flex items-center justify-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                    <span>Shift Window Note: {checkInResult.shiftWarning} (Entry Allowed)</span>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {isDenied
+                        ? `${checkInResult.reason || 'Membership inactive'}. Please contact your gym owner to renew.`
+                        : isNotCheckedIn
+                        ? checkInResult.reason
+                        : isAlreadyIn
+                        ? `You already checked in at ${checkInResult.timeLabel}. Tap OUT when you leave.`
+                        : isOutAction
+                        ? `Check-out recorded at ${checkInResult.checkOutTimeLabel}${
+                            checkInResult.durationLabel ? ` (${checkInResult.durationLabel})` : ''
+                          }. See you next workout!`
+                        : `Check-in time saved at ${checkInResult.timeLabel}. Tap OUT when you leave!`}
+                    </p>
+
+                    {isAlreadyIn && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(submittingAction)}
+                          onClick={() => submitAttendanceAction('OUT')}
+                          className="w-full py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-[#060b0e] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          {submittingAction === 'OUT' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <LogOut className="w-3.5 h-3.5" />
+                          )}
+                          Tap OUT Now (Save Exit Time)
+                        </button>
+                      </div>
+                    )}
+
+                    {isNotCheckedIn && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(submittingAction)}
+                          onClick={() => submitAttendanceAction('IN')}
+                          className="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          {submittingAction === 'IN' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <LogIn className="w-3.5 h-3.5" />
+                          )}
+                          Tap IN Now (Check In)
+                        </button>
+                      </div>
+                    )}
+
+                    {checkInResult.access === 'GRANTED' &&
+                      checkInResult.shiftMismatch &&
+                      checkInResult.shiftWarning && (
+                        <div className="mt-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-200 text-[11px] font-semibold flex items-center justify-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                          <span>Shift Window Note: {checkInResult.shiftWarning} (Entry Allowed)</span>
+                        </div>
+                      )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               <div className="p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
@@ -196,20 +323,41 @@ export default function MobileAttendancePage() {
                     {checkInResult.member?.name} (#{checkInResult.member?.rollNo})
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-emerald-400" /> Saved Time
-                  </span>
-                  <span className="font-bold text-emerald-300">
-                    {checkInResult.timeLabel} • {checkInResult.dateKey}
-                  </span>
-                </div>
+                {checkInResult.timeLabel && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 flex items-center gap-1">
+                      <LogIn className="w-3.5 h-3.5 text-emerald-400" /> Check-In Time (IN)
+                    </span>
+                    <span className="font-bold text-emerald-300">
+                      {checkInResult.timeLabel} • {checkInResult.dateKey}
+                    </span>
+                  </div>
+                )}
+                {checkInResult.access === 'GRANTED' && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 flex items-center gap-1">
+                      <LogOut className="w-3.5 h-3.5 text-cyan-400" /> Check-Out Time (OUT)
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        checkInResult.checkOutTimeLabel ? 'text-cyan-300' : 'text-amber-300'
+                      }`}
+                    >
+                      {checkInResult.checkOutTimeLabel
+                        ? `${checkInResult.checkOutTimeLabel}${
+                            checkInResult.durationLabel ? ` (${checkInResult.durationLabel})` : ''
+                          }`
+                        : 'In Gym (Tap OUT when leaving)'}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <span className="text-slate-400 flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5 text-cyan-400" /> Plan &amp; Expiry
                   </span>
                   <span className="font-semibold text-slate-200">
-                    {checkInResult.member?.planName} ({checkInResult.member?.daysLeft > 0 ? `${checkInResult.member.daysLeft}d left` : 'Expired'})
+                    {checkInResult.member?.planName} (
+                    {checkInResult.member?.daysLeft > 0 ? `${checkInResult.member.daysLeft}d left` : 'Expired'})
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -274,7 +422,7 @@ export default function MobileAttendancePage() {
                   onClick={() => setCheckInResult(null)}
                   className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> Scan Another
+                  <RefreshCw className="w-3.5 h-3.5" /> Back
                 </button>
                 <button
                   type="button"
@@ -286,7 +434,7 @@ export default function MobileAttendancePage() {
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleFormSubmit} className="space-y-4">
               {remembered && (
                 <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 text-emerald-300 font-semibold">
@@ -319,9 +467,58 @@ export default function MobileAttendancePage() {
                   className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
                 <p className="text-[11px] text-slate-500 mt-1.5">
-                  Your exact check-in date and time will be saved automatically.
+                  Tap <strong className="text-emerald-400">IN</strong> when you arrive and{' '}
+                  <strong className="text-cyan-400">OUT</strong> when you leave.
                 </p>
               </div>
+
+              {/* Live auto-detected session status banner */}
+              {(isCheckingStatus || liveStatus) && (
+                <div
+                  className={`p-3 rounded-2xl border text-xs flex items-center justify-between gap-2 ${
+                    isCurrentlyInGym
+                      ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
+                      : liveStatus?.sessionStatus === 'CHECKED_OUT'
+                      ? 'bg-slate-800/60 border-slate-700 text-slate-200'
+                      : 'bg-[#060b0e] border-slate-800 text-slate-300'
+                  }`}
+                >
+                  {isCheckingStatus && !liveStatus ? (
+                    <span className="inline-flex items-center gap-2 text-slate-400">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                      Checking today&apos;s IN / OUT status...
+                    </span>
+                  ) : isCurrentlyInGym ? (
+                    <div>
+                      <p className="font-extrabold text-cyan-300 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" /> Already Checked In at {liveStatus.checkInTimeLabel}
+                      </p>
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        {liveStatus.name} (#{liveStatus.rollNo}) • Tap <strong className="text-cyan-300">OUT</strong> below when leaving.
+                      </p>
+                    </div>
+                  ) : liveStatus?.sessionStatus === 'CHECKED_OUT' ? (
+                    <div>
+                      <p className="font-bold text-emerald-300">
+                        Last Session: In {liveStatus.checkInTimeLabel} → Out {liveStatus.checkOutTimeLabel}
+                        {liveStatus.durationLabel ? ` (${liveStatus.durationLabel})` : ''}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {liveStatus.name} (#{liveStatus.rollNo}) • Tap IN for a new visit.
+                      </p>
+                    </div>
+                  ) : (
+                    <div>
+                      <p className="font-bold text-white">
+                        {liveStatus.name} (#{liveStatus.rollNo}) • Not Checked In Yet
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Ready to mark Check-In (IN) for today.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {submitError && (
                 <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
@@ -329,21 +526,75 @@ export default function MobileAttendancePage() {
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#060b0e] font-extrabold rounded-xl text-sm transition-colors shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" /> Saving Attendance...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" /> Mark Attendance Now
-                  </>
-                )}
-              </button>
+              {/* Primary + Secondary IN / OUT Action Buttons (auto-prioritized based on live status) */}
+              {isCurrentlyInGym ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={Boolean(submittingAction)}
+                    onClick={() => submitAttendanceAction('OUT')}
+                    className="w-full py-3.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-[#060b0e] font-extrabold rounded-xl text-sm transition-colors shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-2"
+                  >
+                    {submittingAction === 'OUT' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" /> Saving Check-Out...
+                      </>
+                    ) : (
+                      <>
+                        <LogOut className="w-4 h-4" /> OUT — Check Out Now
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(submittingAction)}
+                    onClick={() => submitAttendanceAction('IN')}
+                    className="w-full py-2.5 bg-[#060b0e] hover:bg-slate-900 border border-slate-800 text-slate-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
+                  >
+                    {submittingAction === 'IN' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <LogIn className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    IN (Check Status — Already Checked In)
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={Boolean(submittingAction)}
+                    onClick={() => submitAttendanceAction('IN')}
+                    className="py-3.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#060b0e] font-extrabold rounded-xl text-sm transition-colors shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2"
+                  >
+                    {submittingAction === 'IN' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" /> Checking In...
+                      </>
+                    ) : (
+                      <>
+                        <LogIn className="w-4 h-4" /> Check In (IN)
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(submittingAction)}
+                    onClick={() => submitAttendanceAction('OUT')}
+                    className="py-3.5 bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-60 border border-cyan-500/35 text-cyan-300 font-extrabold rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
+                  >
+                    {submittingAction === 'OUT' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" /> Checking Out...
+                      </>
+                    ) : (
+                      <>
+                        <LogOut className="w-4 h-4" /> Check Out (OUT)
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </form>
           )}
         </div>

@@ -382,7 +382,10 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile, showA
                 >
                   {member.todayCheckedIn ? (
                     <>
-                      <CheckCircle2 className="w-3 h-3" /> Present Today ({member.todayCheckInTime})
+                      <CheckCircle2 className="w-3 h-3" />{' '}
+                      {member.todayCheckOutTime
+                        ? `In ${member.todayCheckInTime} → Out ${member.todayCheckOutTime}`
+                        : `In Gym (${member.todayCheckInTime})`}
                     </>
                   ) : (
                     <>

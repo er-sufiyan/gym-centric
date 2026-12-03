@@ -48,10 +48,19 @@ const attendanceSchema = new mongoose.Schema(
       default: Date.now,
       index: true
     },
+    checkedOutAt: {
+      type: Date,
+      default: null
+    },
     source: {
       type: String,
       enum: ['MOBILE_QR', 'OWNER_SCAN', 'MANUAL'],
       default: 'MOBILE_QR'
+    },
+    checkOutSource: {
+      type: String,
+      enum: ['', 'MOBILE_QR', 'OWNER_SCAN', 'MANUAL'],
+      default: ''
     },
     status: {
       type: String,

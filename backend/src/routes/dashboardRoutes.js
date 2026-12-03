@@ -24,6 +24,7 @@ const {
   downloadFeeLedgerPdf,
   regenerateAttendanceQr,
   getPublicAttendanceGymInfo,
+  getPublicMemberAttendanceStatus,
   publicMobileCheckIn,
   downloadReceiptPdf,
   generateReceiptPdfFromBody,
@@ -41,6 +42,7 @@ const {
 
 // Public mobile QR attendance check-in (member scans owner's gym QR with phone camera)
 router.get('/public/attendance/gym-info', getPublicAttendanceGymInfo);
+router.get('/public/attendance/member-status', getPublicMemberAttendanceStatus);
 router.post('/public/attendance/check-in', publicMobileCheckIn);
 
 // Bootstrap dashboard state (scoped by JWT role: SUPER_ADMIN vs GYM_OWNER)

@@ -183,6 +183,7 @@ export default function AttendanceSection({
   onCountChange,
   onTodayAttendanceSync
 }) {
+  const todayDateKey = getTodayDateKey();
   const [selectedDate, setSelectedDate] = useState(getTodayDateKey);
   const [viewMode, setViewMode] = useState('logs'); // 'logs' | 'monthly' | 'absent'
   const [shiftFilter, setShiftFilter] = useState('ALL');
@@ -1242,9 +1243,18 @@ export default function AttendanceSection({
                         </td>
                         <td className="py-3.5 px-6 text-right">
                           {m.todayCheckedIn ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300">
-                              Present • {m.todayCheckInTime}
-                            </span>
+                            m.todayCheckOutTime ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300"
+                                title={m.todayDurationLabel ? `Workout duration: ${m.todayDurationLabel}` : undefined}
+                              >
+                                In {m.todayCheckInTime} → Out {m.todayCheckOutTime}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300">
+                                In Gym • {m.todayCheckInTime}
+                              </span>
+                            )
                           ) : (
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400">
                               Not Marked
@@ -1271,7 +1281,7 @@ export default function AttendanceSection({
                 <tr>
                   <th className="py-3 px-6">Member</th>
                   <th className="py-3 px-6">Shift</th>
-                  <th className="py-3 px-6">Saved Time &amp; Date</th>
+                  <th className="py-3 px-6">In / Out Time &amp; Date</th>
                   <th className="py-3 px-6">Method</th>
                   <th className="py-3 px-6 text-right">Access</th>
                 </tr>
@@ -1311,8 +1321,20 @@ export default function AttendanceSection({
                         </span>
                       </td>
                       <td className="py-3.5 px-6">
-                        <p className="font-bold text-emerald-300">{log.timeLabel}</p>
-                        <p className="text-[10px] text-slate-500">{log.dateKey}</p>
+                        <p className="font-bold text-emerald-300">
+                          In: {log.timeLabel}
+                          {log.checkOutTimeLabel ? (
+                            <span className="text-cyan-300"> → Out: {log.checkOutTimeLabel}</span>
+                          ) : log.status === 'GRANTED' && log.dateKey === todayDateKey ? (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-extrabold">
+                              IN GYM
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {log.dateKey}
+                          {log.durationLabel ? ` • ${log.durationLabel}` : ''}
+                        </p>
                       </td>
                       <td className="py-3.5 px-6">
                         <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-[10px] font-semibold">

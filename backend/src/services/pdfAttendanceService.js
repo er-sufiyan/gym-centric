@@ -369,12 +369,12 @@ function generateMonthlyAttendancePdf(data = {}) {
           const headerY = startY + 18;
           doc.roundedRect(left, headerY, pageWidth, 22, 4).fill('#0f172a');
           doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#e2e8f0');
-          doc.text('Date', left + 8, headerY + 7, { width: 82, lineBreak: false });
-          doc.text('Time', left + 94, headerY + 7, { width: 50, lineBreak: false });
-          doc.text('Member Name', left + 148, headerY + 7, { width: 122, lineBreak: false });
-          doc.text('Roll', left + 274, headerY + 7, { width: 44, lineBreak: false });
-          doc.text('Shift', left + 322, headerY + 7, { width: 52, lineBreak: false });
-          doc.text('Source', left + 378, headerY + 7, { width: 66, lineBreak: false });
+          doc.text('Date', left + 8, headerY + 7, { width: 76, lineBreak: false });
+          doc.text('In / Out Time', left + 86, headerY + 7, { width: 88, lineBreak: false });
+          doc.text('Member Name', left + 178, headerY + 7, { width: 102, lineBreak: false });
+          doc.text('Roll', left + 284, headerY + 7, { width: 38, lineBreak: false });
+          doc.text('Shift', left + 326, headerY + 7, { width: 50, lineBreak: false });
+          doc.text('Source', left + 380, headerY + 7, { width: 64, lineBreak: false });
           doc.text('Status', left + 448, headerY + 7, { width: pageWidth - 456, align: 'right', lineBreak: false });
           return headerY + 22;
         };
@@ -409,29 +409,33 @@ function generateMonthlyAttendancePdf(data = {}) {
               .lineWidth(0.5)
               .stroke();
 
-            doc.font('Helvetica').fontSize(7.8).fillColor('#334155');
+            const timeWindowText = log.checkOutTimeLabel
+              ? `${log.timeLabel || '--'} -> ${log.checkOutTimeLabel}`
+              : String(log.timeLabel || '--');
+
+            doc.font('Helvetica').fontSize(7.6).fillColor('#334155');
             doc.text(`${log.dateLabel || log.dateKey || '--'} (${log.dayName || ''})`, left + 8, y + 7, {
-              width: 82,
+              width: 76,
               lineBreak: false
             });
             doc
               .font('Helvetica-Bold')
               .fillColor('#0f172a')
-              .text(String(log.timeLabel || '--'), left + 94, y + 7, { width: 50, lineBreak: false });
+              .text(timeWindowText, left + 86, y + 7, { width: 88, lineBreak: false, ellipsis: true });
             doc
               .font('Helvetica-Bold')
-              .text(String(log.memberName || 'Member'), left + 148, y + 7, {
-                width: 120,
+              .text(String(log.memberName || 'Member'), left + 178, y + 7, {
+                width: 102,
                 lineBreak: false,
                 ellipsis: true
               });
             doc
               .font('Helvetica')
               .fillColor('#475569')
-              .text(`#${log.rollNo || '--'}`, left + 274, y + 7, { width: 44, lineBreak: false });
-            doc.text(String(log.shift || '--'), left + 322, y + 7, { width: 52, lineBreak: false });
-            doc.text(String(log.source || '--').replace(/_/g, ' '), left + 378, y + 7, {
-              width: 66,
+              .text(`#${log.rollNo || '--'}`, left + 284, y + 7, { width: 38, lineBreak: false });
+            doc.text(String(log.shift || '--'), left + 326, y + 7, { width: 50, lineBreak: false });
+            doc.text(String(log.source || '--').replace(/_/g, ' '), left + 380, y + 7, {
+              width: 64,
               lineBreak: false
             });
             doc

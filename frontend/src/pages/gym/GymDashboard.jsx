@@ -398,10 +398,14 @@ export default function GymDashboard({
           const latest = todayList[0] || null;
           let updatedSummary = m.attendanceSummary;
           if (updatedSummary && todayList.length > 0) {
-            const existingHistory = Array.isArray(updatedSummary.history) ? updatedSummary.history : [];
+            const todayMap = new Map(todayList.map((t) => [t.id, t]));
+            const existingHistory = (Array.isArray(updatedSummary.history) ? updatedSummary.history : []).map((h) =>
+              todayMap.has(h.id) ? { ...h, ...todayMap.get(h.id) } : h
+            );
             const existingIds = new Set(existingHistory.map((h) => h.id));
             const newEntries = todayList.filter((t) => !existingIds.has(t.id));
-            if (newEntries.length > 0) {
+            const hasUpdates = todayList.some((t) => existingIds.has(t.id));
+            if (newEntries.length > 0 || hasUpdates) {
               const mergedHistory = [...newEntries, ...existingHistory];
               const existingDateKeys = new Set(existingHistory.map((h) => h.dateKey));
               const newUniqueDays = new Set(newEntries.map((t) => t.dateKey).filter((d) => !existingDateKeys.has(d))).size;
@@ -432,6 +436,14 @@ export default function GymDashboard({
             ...m,
             todayCheckedIn: todayList.length > 0,
             todayCheckInTime: latest?.timeLabel || '',
+            todayCheckOutTime: latest?.checkOutTimeLabel || '',
+            todayDurationLabel: latest?.durationLabel || '',
+            todaySessionStatus:
+              todayList.length === 0
+                ? 'NOT_MARKED'
+                : latest?.checkedOutAt || latest?.checkOutTimeLabel
+                ? 'CHECKED_OUT'
+                : 'IN_GYM',
             todayCheckInSource: latest?.source || '',
             todayAttendance: todayList,
             ...(todayList.length > 0
@@ -635,6 +647,14 @@ export default function GymDashboard({
             totalCheckIns: Math.max(0, (m.totalCheckIns || 0) - 1),
             todayCheckedIn: remainingToday.length > 0,
             todayCheckInTime: latest?.timeLabel || '',
+            todayCheckOutTime: latest?.checkOutTimeLabel || '',
+            todayDurationLabel: latest?.durationLabel || '',
+            todaySessionStatus:
+              remainingToday.length === 0
+                ? 'NOT_MARKED'
+                : latest?.checkedOutAt || latest?.checkOutTimeLabel
+                ? 'CHECKED_OUT'
+                : 'IN_GYM',
             todayCheckInSource: latest?.source || '',
             todayAttendance: remainingToday
           };

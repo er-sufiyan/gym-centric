@@ -236,6 +236,15 @@ export async function apiGetPublicAttendanceGymInfo(gymId, token) {
   return data;
 }
 
+export async function apiGetPublicMemberAttendanceStatus(gymId, token, identifier) {
+  const res = await fetch(
+    `${API_BASE}/public/attendance/member-status?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}&identifier=${encodeURIComponent(identifier)}`
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) return { found: false };
+  return data;
+}
+
 export async function apiPublicMobileCheckIn(payload) {
   const res = await fetch(`${API_BASE}/public/attendance/check-in`, {
     method: 'POST',
