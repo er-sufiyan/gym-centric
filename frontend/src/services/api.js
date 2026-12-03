@@ -27,7 +27,7 @@ export function getActiveAuthToken() {
   }
 }
 
-async function fetchJsonWithRetry(url, options = {}, { timeoutMs = 12000, retries = 1 } = {}) {
+async function fetchJsonWithRetry(url, options = {}, { timeoutMs = 25000, retries = 2 } = {}) {
   const externalSignal = options.signal;
   let lastError = null;
 
@@ -45,6 +45,7 @@ async function fetchJsonWithRetry(url, options = {}, { timeoutMs = 12000, retrie
 
     try {
       const res = await fetch(url, {
+        cache: 'no-store',
         ...options,
         signal: controller.signal
       });
@@ -62,7 +63,7 @@ async function fetchJsonWithRetry(url, options = {}, { timeoutMs = 12000, retrie
       }
 
       if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 650));
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
         continue;
       }
 
@@ -85,12 +86,12 @@ async function fetchJsonWithRetry(url, options = {}, { timeoutMs = 12000, retrie
 
       lastError = err;
       if (isTransient && attempt < retries) {
-        await new Promise((r) => setTimeout(r, 650));
+        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
         continue;
       }
 
       if (isTransient) {
-        throw new Error('Slow server wake-up. Please tap once more — connection is now ready.');
+        throw new Error('Could not reach server cleanly (network delay). Please check internet and tap again.');
       }
       throw err;
     }
@@ -335,7 +336,7 @@ export async function apiPublicMobileCheckIn(payload) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     },
-    { timeoutMs: 12000, retries: 1 }
+    { timeoutMs: 25000, retries: 2 }
   );
   if (!res.ok || !data.success) {
     throw new Error(data.message || 'Attendance check-in failed');

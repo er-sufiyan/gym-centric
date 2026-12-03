@@ -9,12 +9,7 @@ const PlatformSettings = require('../models/PlatformSettings');
 const AuditLog = require('../models/AuditLog');
 const Attendance = require('../models/Attendance');
 const { getEndOfMonthDate, runRetentionCleanup, maybeRunRetentionCleanup } = require('../services/cleanupService');
-const { getUploadAuthParams, deleteImageKitFiles } = require('../services/imagekitService');
-const { generateReceiptPdf } = require('../services/pdfReceiptService');
-const { generateMonthlyAttendancePdf } = require('../services/pdfAttendanceService');
-const { generateFeeLedgerPdf } = require('../services/pdfLedgerService');
-const { sendBillingNotification } = require('../services/billingNotificationService');
-const emailService = require('../services/emailService');
+// Heavy PDF/ImageKit/Email modules are lazy-loaded in the handlers that use them to speed up serverless cold starts.
 
 async function getPlatformSettingsPayload() {
   const settings = await PlatformSettings.findOne({ key: 'default' });
@@ -877,6 +872,7 @@ exports.deleteGymOwner = async (req, res) => {
     const memberDocsForFiles = await Member.find({ gymId: gym._id }).select('photoFileId');
     const memberFileIds = memberDocsForFiles.map((m) => m.photoFileId).filter(Boolean);
 
+    const { deleteImageKitFiles } = require('../services/imagekitService');
     const [membersRes, plansRes, paymentsRes, saasRes, ledgerRes] = await Promise.all([
       Member.deleteMany({ gymId: gym._id }),
       GymPlan.deleteMany({ gymId: gym._id }),
@@ -1046,6 +1042,7 @@ exports.createMember = async (req, res) => {
     const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const gym = await Gym.findById(gymId).select('gymName');
+    const { sendBillingNotification } = require('../services/billingNotificationService');
     const notif = await sendBillingNotification({
       type: 'MEMBER_WELCOME',
       phone: phone.trim(),
@@ -1168,6 +1165,7 @@ exports.toggleMemberStatus = async (req, res) => {
     }
 
     const gym = await Gym.findById(req.params.gymId).select('gymName');
+    const { sendBillingNotification } = require('../services/billingNotificationService');
     const notif = await sendBillingNotification({
       type: nextStatus === 'ACTIVE' ? 'STATUS_CHANGE_ACTIVE' : 'STATUS_CHANGE_EXPIRED',
       phone: member.phone,
@@ -1246,6 +1244,7 @@ exports.deleteMember = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Member not found' });
     }
 
+    const { deleteImageKitFiles } = require('../services/imagekitService');
     await Promise.all([
       Payment.deleteMany({ gymId, memberId }),
       GymLedgerEntry.deleteMany({ gymId, memberId }),
@@ -1318,6 +1317,7 @@ exports.recordMemberPayment = async (req, res) => {
     const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const gym = await Gym.findById(gymId).select('gymName');
+    const { sendBillingNotification } = require('../services/billingNotificationService');
     const notif = await sendBillingNotification({
       type: 'MEMBER',
       phone: member.phone,
@@ -1481,6 +1481,7 @@ exports.markMemberReminderSent = async (req, res) => {
  */
 exports.getImageKitAuth = async (req, res) => {
   try {
+    const { getUploadAuthParams } = require('../services/imagekitService');
     const auth = getUploadAuthParams();
     return res.status(200).json({ success: true, ...auth });
   } catch (error) {
@@ -1587,6 +1588,7 @@ async function fetchMemberAttendanceLogs(gymId, memberId) {
     checkedInAt: { $gte: oneYearAgo },
     status: 'GRANTED'
   })
+    .select('memberId gymId memberName rollNo shift planName dateKey checkedInAt checkedOutAt source status shiftMismatch shiftWarning reason')
     .sort({ checkedInAt: -1 })
     .lean();
   return docs.map(serializeAttendance);
@@ -2343,6 +2345,7 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
       ? formatDisplayDate(new Date(`${requestedDate}T00:00:00+05:30`))
       : '';
 
+    const { generateMonthlyAttendancePdf } = require('../services/pdfAttendanceService');
     const pdfBuffer = await generateMonthlyAttendancePdf({
       gymName: gym.gymName,
       city: gym.city || 'India',
@@ -2421,6 +2424,7 @@ exports.downloadFeeLedgerPdf = async (req, res) => {
 
     const totalAmount = cashTotal + upiTotal;
     const generatedAtLabel = `${formatDisplayDate(new Date())}, ${formatAttendanceTime(new Date())} IST`;
+    const { generateFeeLedgerPdf } = require('../services/pdfLedgerService');
     const pdfBuffer = await generateFeeLedgerPdf({
       gymName: gym.gymName,
       city: gym.city,
@@ -2758,6 +2762,7 @@ exports.downloadReceiptPdf = async (req, res) => {
       type: 'MEMBER'
     };
 
+    const { generateReceiptPdf } = require('../services/pdfReceiptService');
     const pdfBuffer = await generateReceiptPdf(receiptData);
     return sendPdfBufferResponse(res, pdfBuffer, `Receipt-${receiptData.receiptNo}.pdf`);
   } catch (error) {
@@ -2796,6 +2801,7 @@ exports.generateReceiptPdfFromBody = async (req, res) => {
       });
     }
 
+    const { generateReceiptPdf } = require('../services/pdfReceiptService');
     const pdfBuffer = await generateReceiptPdf({
       receiptNo,
       gymName: gymName || 'GymCentric',
@@ -2852,6 +2858,7 @@ exports.updateMember = async (req, res) => {
     if (photoFileId !== undefined) {
       const nextFileId = String(photoFileId || '').trim();
       if (member.photoFileId && member.photoFileId !== nextFileId) {
+        const { deleteImageKitFiles } = require('../services/imagekitService');
         deleteImageKitFiles([member.photoFileId]).catch(() => {});
       }
       member.photoFileId = nextFileId;
@@ -2939,6 +2946,7 @@ exports.sendReceiptEmail = async (req, res) => {
       return res.status(400).json({ success: false, message: 'receiptNo and memberName are required.' });
     }
 
+    const { generateReceiptPdf } = require('../services/pdfReceiptService');
     const pdfBuffer = await generateReceiptPdf({
       receiptNo,
       gymName: gymName || 'GymCentric',
@@ -2957,6 +2965,7 @@ exports.sendReceiptEmail = async (req, res) => {
     });
 
     const filename = `Receipt-${receiptNo}.pdf`;
+    const emailService = require('../services/emailService');
     const result = await emailService.sendReceiptEmail(
       cleanEmail,
       {
