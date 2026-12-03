@@ -1568,7 +1568,7 @@ async function ensureGymAttendanceToken(gym) {
 }
 
 async function getGymPlanDurationLookup(gymId) {
-  const plans = await GymPlan.find({ gymId }).select('name durationDays');
+  const plans = await GymPlan.find({ gymId }).select('name durationDays').lean();
   const lookup = {};
   plans.forEach((p) => {
     if (p.name && Number(p.durationDays) > 0) {
@@ -1586,7 +1586,9 @@ async function fetchMemberAttendanceLogs(gymId, memberId) {
     memberId,
     checkedInAt: { $gte: oneYearAgo },
     status: 'GRANTED'
-  }).sort({ checkedInAt: -1 });
+  })
+    .sort({ checkedInAt: -1 })
+    .lean();
   return docs.map(serializeAttendance);
 }
 
@@ -1712,16 +1714,18 @@ async function processMemberAttendanceCheckIn({
     };
   }
 
+  // Single query for today's GRANTED check-ins replaces 3 sequential round-trips
+  const todayGrantedDocs = await Attendance.find({
+    gymId,
+    memberId: member._id,
+    dateKey,
+    status: 'GRANTED'
+  }).sort({ checkedInAt: -1 });
+
   // Enforce 1 self-check-in per calendar day (resets after 12:00 AM IST) on Mobile QR.
   // Gym owner can still grant special manual/desk override if contacted by the member.
   if (source === 'MOBILE_QR') {
-    const closedTodayRecord = await Attendance.findOne({
-      gymId,
-      memberId: member._id,
-      dateKey,
-      status: 'GRANTED',
-      checkedOutAt: { $ne: null }
-    }).sort({ checkedInAt: -1 });
+    const closedTodayRecord = todayGrantedDocs.find((d) => Boolean(d.checkedOutAt));
 
     if (closedTodayRecord) {
       const visitedHour = getIstHour(closedTodayRecord.checkedInAt);
@@ -1773,13 +1777,7 @@ async function processMemberAttendanceCheckIn({
   }
 
   // Block duplicate check-in if member already checked in today and hasn't checked out yet
-  const openTodayRecord = await Attendance.findOne({
-    gymId,
-    memberId: member._id,
-    dateKey,
-    status: 'GRANTED',
-    checkedOutAt: null
-  }).sort({ checkedInAt: -1 });
+  const openTodayRecord = todayGrantedDocs.find((d) => !d.checkedOutAt);
 
   if (openTodayRecord) {
     return {
@@ -1793,15 +1791,12 @@ async function processMemberAttendanceCheckIn({
   }
 
   // Prevent accidental double-tap / duplicate desk scan within 10 minutes around the check-in timestamp
-  const windowStart = new Date(now.getTime() - 10 * 60 * 1000);
-  const windowEnd = new Date(now.getTime() + 10 * 60 * 1000);
-  const recentRecord = await Attendance.findOne({
-    gymId,
-    memberId: member._id,
-    dateKey,
-    status: 'GRANTED',
-    checkedInAt: { $gte: windowStart, $lte: windowEnd }
-  }).sort({ checkedInAt: -1 });
+  const windowStartMs = now.getTime() - 10 * 60 * 1000;
+  const windowEndMs = now.getTime() + 10 * 60 * 1000;
+  const recentRecord = todayGrantedDocs.find((d) => {
+    const t = new Date(d.checkedInAt).getTime();
+    return t >= windowStartMs && t <= windowEndMs;
+  });
 
   if (recentRecord) {
     return {
@@ -1987,7 +1982,7 @@ exports.recordMemberCheckIn = async (req, res) => {
 exports.getGymAttendance = async (req, res) => {
   try {
     const { gymId } = req.params;
-    const gym = await Gym.findById(gymId);
+    const gym = await Gym.findById(gymId).select('saasPlan attendanceQrToken gymName').lean();
     if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
 
     if (gym.saasPlan !== 'PRO+') {
@@ -1997,46 +1992,56 @@ exports.getGymAttendance = async (req, res) => {
       });
     }
 
-    const attendanceQrToken = await ensureGymAttendanceToken(gym);
     const calendarMonth = getIstCalendarMonthRange();
     const requestedDate = String(req.query?.date || '').trim();
     const dateKey = requestedDate || calendarMonth.todayKey;
 
-    let rawDocs = [];
-    if (dateKey === 'ALL') {
-      rawDocs = await Attendance.find({
-        gymId,
-        dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
-      })
-        .sort({ checkedInAt: -1 })
-        .limit(2000);
-    } else if (dateKey >= calendarMonth.monthStartKey && dateKey <= calendarMonth.monthEndKey) {
-      rawDocs = await Attendance.find({ gymId, dateKey }).sort({ checkedInAt: -1 }).limit(500);
-    }
+    const logsQuery =
+      dateKey === 'ALL'
+        ? Attendance.find({
+            gymId,
+            dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
+          })
+            .sort({ checkedInAt: -1 })
+            .limit(2000)
+            .lean()
+        : dateKey >= calendarMonth.monthStartKey && dateKey <= calendarMonth.monthEndKey
+        ? Attendance.find({ gymId, dateKey }).sort({ checkedInAt: -1 }).limit(500).lean()
+        : Promise.resolve([]);
+
+    const [attendanceQrToken, rawDocs, todayCountFromDb, monthlyGrantedDocs] = await Promise.all([
+      ensureGymAttendanceToken(gym),
+      logsQuery,
+      dateKey === calendarMonth.todayKey
+        ? Promise.resolve(null)
+        : Attendance.countDocuments({
+            gymId,
+            dateKey: calendarMonth.todayKey,
+            status: 'GRANTED'
+          }),
+      dateKey === 'ALL'
+        ? Promise.resolve(null)
+        : Attendance.find({
+            gymId,
+            dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey },
+            status: 'GRANTED'
+          })
+            .select('checkedInAt shift')
+            .limit(5000)
+            .lean()
+    ]);
 
     const docs = collapseSameDayAttendanceLogs(rawDocs);
 
     const todayGrantedCount =
       dateKey === calendarMonth.todayKey
         ? docs.filter((d) => d.status === 'GRANTED').length
-        : await Attendance.countDocuments({
-            gymId,
-            dateKey: calendarMonth.todayKey,
-            status: 'GRANTED'
-          });
+        : todayCountFromDb;
 
-    const monthlyGrantedDocs =
-      dateKey === 'ALL'
-        ? docs.filter((d) => d.status === 'GRANTED')
-        : await Attendance.find({
-            gymId,
-            dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey },
-            status: 'GRANTED'
-          })
-            .select('checkedInAt shift')
-            .limit(5000);
+    const rushDocs =
+      monthlyGrantedDocs === null ? docs.filter((d) => d.status === 'GRANTED') : monthlyGrantedDocs;
 
-    const { hourlyStats, peakHour } = buildHourlyRushStats(monthlyGrantedDocs);
+    const { hourlyStats, peakHour } = buildHourlyRushStats(rushDocs);
 
     return res.status(200).json({
       success: true,
@@ -2483,22 +2488,96 @@ exports.regenerateAttendanceQr = async (req, res) => {
  * GET /api/dashboard/public/attendance/gym-info?gymId=...&token=...
  * Public endpoint opened when a member scans the gym owner's QR code with their mobile phone camera
  */
+async function findMemberByIdentifier(gymId, rawInput, { lean = false } = {}) {
+  const normalizedRoll = String(rawInput || '').replace(/^#/, '').trim();
+  const digits = String(rawInput || '').replace(/\D/g, '');
+  const last10 = digits.slice(-10);
+
+  let q = Member.findOne({ gymId, rollNo: normalizedRoll });
+  if (lean) q = q.select('name rollNo status').lean();
+  let member = await q;
+
+  if (!member && last10.length === 10) {
+    let q2 = Member.findOne({
+      gymId,
+      $or: [
+        { phone: rawInput },
+        { phone: { $regex: `${last10.split('').join('[\\s-]*')}$` } }
+      ]
+    });
+    if (lean) q2 = q2.select('name rollNo status').lean();
+    member = await q2;
+  }
+  return member;
+}
+
+async function resolvePublicMemberSessionSummary(gymId, rawInput) {
+  if (!rawInput) return null;
+  const member = await findMemberByIdentifier(gymId, rawInput, { lean: true });
+  if (!member) return null;
+
+  const dateKey = getIstDateKey();
+  const todayLatest = await Attendance.findOne({
+    gymId,
+    memberId: member._id,
+    dateKey,
+    status: 'GRANTED'
+  })
+    .select('checkedInAt checkedOutAt')
+    .sort({ checkedInAt: -1 })
+    .lean();
+
+  const isCheckedInNow = Boolean(todayLatest && !todayLatest.checkedOutAt);
+  const sessionStatus = isCheckedInNow
+    ? 'IN_GYM'
+    : todayLatest?.checkedOutAt
+    ? 'CHECKED_OUT'
+    : 'NOT_MARKED';
+
+  return {
+    name: member.name,
+    rollNo: member.rollNo,
+    status: member.status,
+    sessionStatus,
+    isCheckedInNow,
+    checkInTimeLabel: todayLatest ? formatAttendanceTime(todayLatest.checkedInAt) : '',
+    checkOutTimeLabel: todayLatest?.checkedOutAt ? formatAttendanceTime(todayLatest.checkedOutAt) : '',
+    durationLabel:
+      todayLatest?.checkedInAt && todayLatest?.checkedOutAt
+        ? formatDurationMinutes(todayLatest.checkedInAt, todayLatest.checkedOutAt)
+        : ''
+  };
+}
+
+/**
+ * GET /api/dashboard/public/attendance/gym-info?gymId=...&token=...(&identifier=...)
+ * Public endpoint opened when a member scans the gym owner's QR code with their mobile phone camera.
+ * Accepts optional saved identifier to return today's IN/OUT status in one single round-trip.
+ */
 exports.getPublicAttendanceGymInfo = async (req, res) => {
   try {
     const gymId = String(req.query?.gymId || '').trim();
     const token = String(req.query?.token || '').trim();
+    const identifier = String(req.query?.identifier || '').trim();
     if (!gymId || !token) {
       return res.status(400).json({ success: false, message: 'Invalid attendance QR code.' });
     }
 
-    const gym = await Gym.findById(gymId).select('gymName city status validUntil saasPlan attendanceQrToken');
+    const [gym, memberSummary] = await Promise.all([
+      Gym.findById(gymId)
+        .select('gymName city status validUntil saasPlan attendanceQrToken')
+        .lean(),
+      identifier ? resolvePublicMemberSessionSummary(gymId, identifier).catch(() => null) : Promise.resolve(null)
+    ]);
+
     if (!gym || !gym.attendanceQrToken || gym.attendanceQrToken !== token) {
       return res.status(404).json({ success: false, message: 'This attendance QR code is invalid or has been reset by the gym owner.' });
     }
     if (gym.saasPlan !== 'PRO+') {
       return res.status(403).json({ success: false, message: 'QR attendance is not enabled for this gym.' });
     }
-    if (!gym.isSubscriptionActive()) {
+    const isActiveSub = gym.status === 'ACTIVE' && Boolean(gym.validUntil) && new Date(gym.validUntil) > new Date();
+    if (!isActiveSub) {
       return res.status(403).json({ success: false, message: 'This gym workspace is currently paused.' });
     }
 
@@ -2509,30 +2588,13 @@ exports.getPublicAttendanceGymInfo = async (req, res) => {
         gymName: gym.gymName,
         city: gym.city || 'India',
         logoInitial: getInitials(gym.gymName)
-      }
+      },
+      memberStatus: memberSummary
     });
   } catch (error) {
     return res.status(400).json({ success: false, message: 'Invalid attendance QR link.' });
   }
 };
-
-async function findMemberByIdentifier(gymId, rawInput) {
-  const normalizedRoll = String(rawInput || '').replace(/^#/, '').trim();
-  const digits = String(rawInput || '').replace(/\D/g, '');
-  const last10 = digits.slice(-10);
-
-  let member = await Member.findOne({ gymId, rollNo: normalizedRoll });
-  if (!member && last10.length === 10) {
-    member = await Member.findOne({
-      gymId,
-      $or: [
-        { phone: rawInput },
-        { phone: { $regex: `${last10.split('').join('[\\s-]*')}$` } }
-      ]
-    });
-  }
-  return member;
-}
 
 /**
  * GET /api/dashboard/public/attendance/member-status?gymId=...&token=...&identifier=...
@@ -2548,62 +2610,22 @@ exports.getPublicMemberAttendanceStatus = async (req, res) => {
       return res.status(200).json({ success: true, found: false });
     }
 
-    const gym = await Gym.findById(cleanGymId).select('saasPlan attendanceQrToken');
+    const [gym, memberSummary] = await Promise.all([
+      Gym.findById(cleanGymId).select('saasPlan attendanceQrToken').lean(),
+      resolvePublicMemberSessionSummary(cleanGymId, rawInput)
+    ]);
     if (!gym || !gym.attendanceQrToken || gym.attendanceQrToken !== cleanToken || gym.saasPlan !== 'PRO+') {
       return res.status(200).json({ success: true, found: false });
     }
 
-    const member = await findMemberByIdentifier(gym._id, rawInput);
-    if (!member) {
+    if (!memberSummary) {
       return res.status(200).json({ success: true, found: false });
     }
-
-    const now = new Date();
-    const dateKey = getIstDateKey(now);
-
-    const openRecord = await Attendance.findOne({
-      gymId: gym._id,
-      memberId: member._id,
-      dateKey,
-      status: 'GRANTED',
-      checkedOutAt: null
-    })
-      .sort({ checkedInAt: -1 })
-      .lean();
-
-    const todayLatest =
-      openRecord ||
-      (await Attendance.findOne({
-        gymId: gym._id,
-        memberId: member._id,
-        dateKey,
-        status: 'GRANTED'
-      })
-        .sort({ checkedInAt: -1 })
-        .lean());
-
-    const sessionStatus = openRecord
-      ? 'IN_GYM'
-      : todayLatest?.checkedOutAt
-      ? 'CHECKED_OUT'
-      : 'NOT_MARKED';
 
     return res.status(200).json({
       success: true,
       found: true,
-      member: {
-        name: member.name,
-        rollNo: member.rollNo,
-        status: member.status,
-        sessionStatus,
-        isCheckedInNow: Boolean(openRecord),
-        checkInTimeLabel: todayLatest ? formatAttendanceTime(todayLatest.checkedInAt) : '',
-        checkOutTimeLabel: todayLatest?.checkedOutAt ? formatAttendanceTime(todayLatest.checkedOutAt) : '',
-        durationLabel:
-          todayLatest?.checkedInAt && todayLatest?.checkedOutAt
-            ? formatDurationMinutes(todayLatest.checkedInAt, todayLatest.checkedOutAt)
-            : ''
-      }
+      member: memberSummary
     });
   } catch {
     return res.status(200).json({ success: true, found: false });
@@ -2628,18 +2650,22 @@ exports.publicMobileCheckIn = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please enter your Roll No. or registered mobile number.' });
     }
 
-    const gym = await Gym.findById(cleanGymId);
+    const [gym, member, planDurationLookup] = await Promise.all([
+      Gym.findById(cleanGymId).select('gymName status validUntil saasPlan attendanceQrToken').lean(),
+      findMemberByIdentifier(cleanGymId, rawInput),
+      getGymPlanDurationLookup(cleanGymId)
+    ]);
+
     if (!gym || !gym.attendanceQrToken || gym.attendanceQrToken !== cleanToken) {
       return res.status(404).json({ success: false, message: 'This attendance QR code is invalid or expired. Scan the latest QR at the gym.' });
     }
     if (gym.saasPlan !== 'PRO+') {
       return res.status(403).json({ success: false, message: 'QR attendance is not active on this gym plan.' });
     }
-    if (!gym.isSubscriptionActive()) {
+    const isActiveSub = gym.status === 'ACTIVE' && Boolean(gym.validUntil) && new Date(gym.validUntil) > new Date();
+    if (!isActiveSub) {
       return res.status(403).json({ success: false, message: 'This gym workspace is currently paused.' });
     }
-
-    const member = await findMemberByIdentifier(gym._id, rawInput);
 
     if (!member) {
       return res.status(404).json({
@@ -2654,10 +2680,7 @@ exports.publicMobileCheckIn = async (req, res) => {
       source: 'MOBILE_QR',
       action
     });
-    const [memberLogs, planDurationLookup] = await Promise.all([
-      fetchMemberAttendanceLogs(gym._id, result.member._id),
-      getGymPlanDurationLookup(gym._id)
-    ]);
+    const memberLogs = await fetchMemberAttendanceLogs(gym._id, result.member._id);
     const serialized = serializeMember(result.member, memberLogs, planDurationLookup);
     const serializedRecord = result.record ? serializeAttendance(result.record) : null;
 

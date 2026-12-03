@@ -821,9 +821,18 @@ export default function AttendanceSection({
       )}
 
       {loadError && (
-        <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-2">
-          <ShieldAlert className="w-4 h-4 flex-shrink-0" />
-          <span>{loadError}</span>
+        <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+            <span>{loadError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => fetchAttendanceData()}
+            className="px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-100 font-bold text-[11px] flex-shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 

@@ -6,14 +6,22 @@ if (!cached) {
   cached = global._gymcentricMongoCache = { conn: null, promise: null };
 }
 
+const MONGO_OPTIONS = {
+  maxPoolSize: 5,
+  minPoolSize: 1,
+  serverSelectionTimeoutMS: 5000,
+  connectTimeoutMS: 5000,
+  socketTimeoutMS: 15000
+};
+
 async function connectWithSrvFallback(uri) {
   try {
-    return await mongoose.connect(uri);
+    return await mongoose.connect(uri, MONGO_OPTIONS);
   } catch (err) {
     if (String(err.message || '').includes('querySrv')) {
       console.warn('[MongoDB DNS] querySrv failed with local DNS, retrying via 8.8.8.8 / 1.1.1.1...');
       dns.setServers(['8.8.8.8', '1.1.1.1']);
-      return await mongoose.connect(uri);
+      return await mongoose.connect(uri, MONGO_OPTIONS);
     }
     throw err;
   }

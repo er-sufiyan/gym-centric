@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   XCircle,
@@ -48,19 +48,29 @@ export default function MobileAttendancePage() {
   const [submittingAction, setSubmittingAction] = useState(''); // 'IN' | 'OUT' | ''
   const [submitError, setSubmitError] = useState('');
   const [checkInResult, setCheckInResult] = useState(null);
+  const statusAbortRef = useRef(null);
+  const preloadedStatusIdRef = useRef('');
 
-  useEffect(() => {
-    let active = true;
+  const loadGymAndInitialStatus = useCallback(() => {
     if (!gymId || !token) {
       setLoadError('Invalid or incomplete attendance QR link. Please scan the QR code at your gym.');
       setIsLoadingGym(false);
-      return;
+      return undefined;
     }
 
-    apiGetPublicAttendanceGymInfo(gymId, token)
+    let active = true;
+    setIsLoadingGym(true);
+    setLoadError('');
+    const initialId = String(remembered?.rollNo || '').trim();
+
+    apiGetPublicAttendanceGymInfo(gymId, token, initialId)
       .then((res) => {
         if (!active) return;
         setGymInfo(res.gym);
+        if (initialId) {
+          preloadedStatusIdRef.current = initialId;
+          setLiveStatus(res.memberStatus || null);
+        }
         setLoadError('');
       })
       .catch((err) => {
@@ -74,7 +84,11 @@ export default function MobileAttendancePage() {
     return () => {
       active = false;
     };
-  }, [gymId, token]);
+  }, [gymId, token, remembered?.rollNo]);
+
+  useEffect(() => {
+    return loadGymAndInitialStatus();
+  }, [loadGymAndInitialStatus]);
 
   // Auto-detect whether this member already checked in (IN) so OUT option is ready immediately
   useEffect(() => {
@@ -84,24 +98,44 @@ export default function MobileAttendancePage() {
       return undefined;
     }
 
+    if (preloadedStatusIdRef.current && preloadedStatusIdRef.current === cleaned) {
+      preloadedStatusIdRef.current = '';
+      return undefined;
+    }
+
+    if (statusAbortRef.current) {
+      statusAbortRef.current.abort();
+    }
+
     let cancelled = false;
     const timer = setTimeout(async () => {
+      const controller = new AbortController();
+      statusAbortRef.current = controller;
       setIsCheckingStatus(true);
       try {
-        const res = await apiGetPublicMemberAttendanceStatus(gymId, token, cleaned);
-        if (!cancelled) {
+        const res = await apiGetPublicMemberAttendanceStatus(gymId, token, cleaned, {
+          signal: controller.signal
+        });
+        if (!cancelled && !controller.signal.aborted) {
           setLiveStatus(res?.found ? res.member : null);
         }
       } catch {
-        if (!cancelled) setLiveStatus(null);
+        if (!cancelled && !controller.signal.aborted) {
+          setLiveStatus(null);
+        }
       } finally {
-        if (!cancelled) setIsCheckingStatus(false);
+        if (!cancelled) {
+          setIsCheckingStatus(false);
+        }
       }
-    }, 300);
+    }, 450);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (statusAbortRef.current) {
+        statusAbortRef.current.abort();
+      }
     };
   }, [gymId, token, gymInfo, identifier, checkInResult]);
 
@@ -112,6 +146,11 @@ export default function MobileAttendancePage() {
       return;
     }
 
+    // Abort any inflight status lookup so iOS/5G does not contend with the check-in POST
+    if (statusAbortRef.current) {
+      statusAbortRef.current.abort();
+    }
+    setIsCheckingStatus(false);
     setSubmitError('');
     setSubmittingAction(action);
     try {
@@ -204,10 +243,17 @@ export default function MobileAttendancePage() {
               <span>Verifying gym QR code...</span>
             </div>
           ) : loadError ? (
-            <div className="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-center space-y-2">
+            <div className="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-center space-y-3">
               <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
-              <p className="text-sm font-bold text-white">Invalid Attendance QR</p>
+              <p className="text-sm font-bold text-white">Could Not Load Gym QR</p>
               <p className="text-xs text-rose-200/90 leading-relaxed">{loadError}</p>
+              <button
+                type="button"
+                onClick={loadGymAndInitialStatus}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Try Again
+              </button>
             </div>
           ) : checkInResult ? (
             <div className="space-y-4">
@@ -476,7 +522,10 @@ export default function MobileAttendancePage() {
                   autoFocus={!remembered}
                   placeholder="e.g. 101 or 9876543210"
                   value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
+                  onChange={(e) => {
+                    setIdentifier(e.target.value);
+                    if (submitError) setSubmitError('');
+                  }}
                   className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
                 <p className="text-[11px] text-slate-500 mt-1.5">

@@ -27,6 +27,78 @@ export function getActiveAuthToken() {
   }
 }
 
+async function fetchJsonWithRetry(url, options = {}, { timeoutMs = 12000, retries = 1 } = {}) {
+  const externalSignal = options.signal;
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 650));
+        continue;
+      }
+
+      return { res, data };
+    } catch (err) {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (externalSignal?.aborted) {
+        throw err;
+      }
+
+      const msg = String(err?.message || '').toLowerCase();
+      const isTransient =
+        err?.name === 'AbortError' ||
+        msg.includes('load failed') ||
+        msg.includes('failed to fetch') ||
+        msg.includes('network');
+
+      lastError = err;
+      if (isTransient && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 650));
+        continue;
+      }
+
+      if (isTransient) {
+        throw new Error('Slow server wake-up. Please tap once more — connection is now ready.');
+      }
+      throw err;
+    }
+  }
+
+  throw lastError || new Error('Network request failed. Please try again.');
+}
+
 async function request(path, options = {}, tokenOverride) {
   const token = tokenOverride !== undefined ? tokenOverride : getActiveAuthToken();
   const headers = {
@@ -35,11 +107,10 @@ async function request(path, options = {}, tokenOverride) {
     ...(options.headers || {})
   };
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const { res, data } = await fetchJsonWithRetry(`${API_BASE}${path}`, {
     ...options,
     headers
   });
-  const data = await res.json();
   if (!res.ok || !data.success) {
     const err = new Error(data.message || `API request failed (${res.status})`);
     err.status = res.status;
@@ -231,33 +302,41 @@ export async function downloadFeeLedgerPdf(gymId) {
   };
 }
 
-export async function apiGetPublicAttendanceGymInfo(gymId, token) {
-  const res = await fetch(
-    `${API_BASE}/public/attendance/gym-info?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}`
+export async function apiGetPublicAttendanceGymInfo(gymId, token, identifier = '') {
+  const idQs = identifier ? `&identifier=${encodeURIComponent(identifier)}` : '';
+  const { res, data } = await fetchJsonWithRetry(
+    `${API_BASE}/public/attendance/gym-info?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}${idQs}`
   );
-  const data = await res.json();
   if (!res.ok || !data.success) {
     throw new Error(data.message || 'Invalid attendance QR code');
   }
   return data;
 }
 
-export async function apiGetPublicMemberAttendanceStatus(gymId, token, identifier) {
-  const res = await fetch(
-    `${API_BASE}/public/attendance/member-status?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}&identifier=${encodeURIComponent(identifier)}`
-  );
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.success) return { found: false };
-  return data;
+export async function apiGetPublicMemberAttendanceStatus(gymId, token, identifier, { signal } = {}) {
+  try {
+    const { res, data } = await fetchJsonWithRetry(
+      `${API_BASE}/public/attendance/member-status?gymId=${encodeURIComponent(gymId)}&token=${encodeURIComponent(token)}&identifier=${encodeURIComponent(identifier)}`,
+      { signal },
+      { timeoutMs: 8000, retries: 0 }
+    );
+    if (!res.ok || !data.success) return { found: false };
+    return data;
+  } catch {
+    return { found: false };
+  }
 }
 
 export async function apiPublicMobileCheckIn(payload) {
-  const res = await fetch(`${API_BASE}/public/attendance/check-in`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
+  const { res, data } = await fetchJsonWithRetry(
+    `${API_BASE}/public/attendance/check-in`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    },
+    { timeoutMs: 12000, retries: 1 }
+  );
   if (!res.ok || !data.success) {
     throw new Error(data.message || 'Attendance check-in failed');
   }
