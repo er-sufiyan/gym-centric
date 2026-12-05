@@ -4,6 +4,10 @@ const Payment = require('../models/Payment');
 const SaasPayment = require('../models/SaasPayment');
 const GymLedgerEntry = require('../models/GymLedgerEntry');
 const Attendance = require('../models/Attendance');
+const AuditLog = require('../models/AuditLog');
+
+const TRASH_RETENTION_DAYS = 30;
+const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 function getEndOfMonthDate(date = new Date()) {
   return new Date(date.getFullYear(), date.getMonth() + 1, 1, 0, 0, 0, 0);
@@ -11,6 +15,60 @@ function getEndOfMonthDate(date = new Date()) {
 
 function getStartOfMonthDate(date = new Date()) {
   return new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
+}
+
+/**
+ * Permanently deletes one or more members and ALL associated billing, ledger,
+ * attendance, and ImageKit photo records from the database.
+ */
+async function permanentlyDeleteMembers(
+  membersList = [],
+  { actorRole = 'GYM_OWNER', details = 'Member & all billing records permanently deleted' } = {}
+) {
+  const docs = (Array.isArray(membersList) ? membersList : [membersList]).filter((m) => m?._id);
+  if (docs.length === 0) return 0;
+
+  const memberIds = docs.map((m) => m._id);
+  const photoFileIds = docs.map((m) => m.photoFileId).filter(Boolean);
+  const { deleteImageKitFiles } = require('./imagekitService');
+
+  await Promise.all([
+    Payment.deleteMany({ memberId: { $in: memberIds } }),
+    GymLedgerEntry.deleteMany({ memberId: { $in: memberIds } }),
+    Attendance.deleteMany({ memberId: { $in: memberIds } }),
+    photoFileIds.length > 0 ? deleteImageKitFiles(photoFileIds).catch(() => {}) : Promise.resolve(),
+    Member.deleteMany({ _id: { $in: memberIds } }),
+    AuditLog.insertMany(
+      docs.map((m) => ({
+        gymId: m.gymId,
+        actorRole,
+        action: 'MEMBER_DELETED',
+        memberId: String(m._id),
+        memberName: m.name || '',
+        rollNo: m.rollNo || '',
+        details
+      }))
+    ).catch(() => {})
+  ]);
+
+  return docs.length;
+}
+
+async function purgeExpiredTrashedMembers(now = new Date()) {
+  const cutoff = new Date(now.getTime() - TRASH_RETENTION_MS);
+  const expiredDocs = await Member.find({
+    isDeleted: true,
+    deletedAt: { $ne: null, $lte: cutoff }
+  })
+    .select('_id gymId name rollNo photoFileId')
+    .lean();
+
+  if (expiredDocs.length === 0) return 0;
+
+  return permanentlyDeleteMembers(expiredDocs, {
+    actorRole: 'SUPER_ADMIN',
+    details: `Auto-deleted permanently after ${TRASH_RETENTION_DAYS}-day Trash period`
+  });
 }
 
 async function runRetentionCleanup() {
@@ -21,30 +79,39 @@ async function runRetentionCleanup() {
 
     const startOfCurrentMonth = getStartOfMonthDate(now);
 
-    // Sync any members whose expiryDate has already passed to EXPIRED (members are NOT auto-deleted)
+    // Sync any non-trashed members whose expiryDate has already passed to EXPIRED
     await Member.updateMany(
-      { status: 'ACTIVE', expiryDate: { $lt: now } },
+      { isDeleted: { $ne: true }, status: 'ACTIVE', expiryDate: { $lt: now } },
       { $set: { status: 'EXPIRED' } }
     );
 
-    const [deletedMemberPayments, deletedSaasPayments, deletedLedger, deletedAttendance] = await Promise.all([
+    const [
+      deletedMemberPayments,
+      deletedSaasPayments,
+      deletedLedger,
+      deletedAttendance,
+      purgedTrashCount
+    ] = await Promise.all([
       Payment.deleteMany({ paymentDate: { $lt: oneYearAgo } }),
       SaasPayment.deleteMany({ paymentDate: { $lt: oneYearAgo } }),
       GymLedgerEntry.deleteMany({ paymentDate: { $lt: startOfCurrentMonth } }),
-      Attendance.deleteMany({ checkedInAt: { $lt: oneYearAgo } })
+      Attendance.deleteMany({ checkedInAt: { $lt: oneYearAgo } }),
+      purgeExpiredTrashedMembers(now)
     ]);
 
     if (
       deletedMemberPayments.deletedCount ||
       deletedSaasPayments.deletedCount ||
       deletedLedger.deletedCount ||
-      deletedAttendance.deletedCount
+      deletedAttendance.deletedCount ||
+      purgedTrashCount
     ) {
       console.log(
         `[Retention Cleanup] Removed: ${deletedMemberPayments.deletedCount} member payments (>1yr), ` +
           `${deletedSaasPayments.deletedCount} SaaS payments (>1yr), ` +
           `${deletedLedger.deletedCount} monthly ledger entries (previous month), ` +
-          `${deletedAttendance.deletedCount} attendance records (>1yr)`
+          `${deletedAttendance.deletedCount} attendance records (>1yr), ` +
+          `${purgedTrashCount} trashed members (>30d)`
       );
     }
   } catch (err) {
@@ -84,8 +151,12 @@ async function maybeRunRetentionCleanup(minIntervalMs = 6 * 60 * 60 * 1000) {
 }
 
 module.exports = {
+  TRASH_RETENTION_DAYS,
+  TRASH_RETENTION_MS,
   getEndOfMonthDate,
   getStartOfMonthDate,
+  permanentlyDeleteMembers,
+  purgeExpiredTrashedMembers,
   runRetentionCleanup,
   maybeRunRetentionCleanup,
   startCleanupCron

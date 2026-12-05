@@ -8,7 +8,14 @@ const GymLedgerEntry = require('../models/GymLedgerEntry');
 const PlatformSettings = require('../models/PlatformSettings');
 const AuditLog = require('../models/AuditLog');
 const Attendance = require('../models/Attendance');
-const { getEndOfMonthDate, runRetentionCleanup, maybeRunRetentionCleanup } = require('../services/cleanupService');
+const {
+  TRASH_RETENTION_DAYS,
+  TRASH_RETENTION_MS,
+  getEndOfMonthDate,
+  permanentlyDeleteMembers,
+  runRetentionCleanup,
+  maybeRunRetentionCleanup
+} = require('../services/cleanupService');
 // Heavy PDF/ImageKit/Email modules are lazy-loaded in the handlers that use them to speed up serverless cold starts.
 
 async function getPlatformSettingsPayload() {
@@ -448,6 +455,29 @@ function serializeMember(m, memberAttendanceLogs = [], planDurationLookup = {}) 
   };
 }
 
+function serializeTrashedMember(m) {
+  const deletedMs = m.deletedAt ? new Date(m.deletedAt).getTime() : Date.now();
+  const purgeMs = deletedMs + TRASH_RETENTION_MS;
+  const msLeft = Math.max(0, purgeMs - Date.now());
+  const trashDaysLeft = Math.ceil(msLeft / (24 * 60 * 60 * 1000));
+  return {
+    id: String(m._id),
+    rollNo: m.rollNo,
+    name: m.name,
+    phone: m.phone,
+    email: m.email || '',
+    photoUrl: m.photoUrl || '',
+    shift: m.shift,
+    planName: m.planName,
+    planPrice: m.planPrice,
+    status: m.status,
+    deletedAt: formatDisplayDate(new Date(deletedMs)),
+    deletedAtIso: new Date(deletedMs).toISOString(),
+    permanentDeleteAt: formatDisplayDate(new Date(purgeMs)),
+    trashDaysLeft
+  };
+}
+
 function serializePlan(p) {
   return {
     id: String(p._id),
@@ -529,6 +559,7 @@ async function computeSuperAdminMemberSummary(gymDocs, now) {
 
   const [statsRows, trendAggRows] = await Promise.all([
     Member.aggregate([
+      { $match: { isDeleted: { $ne: true } } },
       {
         $group: {
           _id: '$gymId',
@@ -574,6 +605,7 @@ async function computeSuperAdminMemberSummary(gymDocs, now) {
           {
             $match: {
               gymId: { $in: activeGymObjectIds },
+              isDeleted: { $ne: true },
               status: 'ACTIVE',
               expiryDate: { $gte: trendDays[0].day }
             }
@@ -618,6 +650,7 @@ exports.getBootstrapData = async (req, res) => {
           gyms: [],
           plansByGym: {},
           membersByGym: {},
+          trashedMembersByGym: {},
           memberStatsByGym: {},
           memberPaymentsByGym: {},
           gymLedgerByGym: {},
@@ -678,6 +711,7 @@ exports.getBootstrapData = async (req, res) => {
     const gyms = gymDocs.map(serializeGym);
     const plansByGym = {};
     const membersByGym = {};
+    const trashedMembersByGym = {};
     const memberStatsByGym = {};
     const memberPaymentsByGym = {};
     const gymLedgerByGym = {};
@@ -685,6 +719,7 @@ exports.getBootstrapData = async (req, res) => {
     gyms.forEach((g) => {
       plansByGym[g.id] = [];
       membersByGym[g.id] = [];
+      trashedMembersByGym[g.id] = [];
       memberStatsByGym[g.id] = { active: 0, expiring: 0, blocked: 0, total: 0 };
       memberPaymentsByGym[g.id] = [];
       gymLedgerByGym[g.id] = [];
@@ -696,6 +731,7 @@ exports.getBootstrapData = async (req, res) => {
       plansByGym[gId].push(serializePlan(p));
     });
 
+    const trashedMemberIds = new Set();
     let platformTrend = [];
     if (isSuperAdmin) {
       const summary = await computeSuperAdminMemberSummary(gymDocs, now);
@@ -706,6 +742,13 @@ exports.getBootstrapData = async (req, res) => {
     } else {
       memberDocs.forEach((m) => {
         const gId = String(m.gymId);
+        if (m.isDeleted) {
+          trashedMemberIds.add(String(m._id));
+          if (!trashedMembersByGym[gId]) trashedMembersByGym[gId] = [];
+          trashedMembersByGym[gId].push(serializeTrashedMember(m));
+          return;
+        }
+
         if (!memberStatsByGym[gId]) {
           memberStatsByGym[gId] = { active: 0, expiring: 0, blocked: 0, total: 0 };
         }
@@ -725,15 +768,23 @@ exports.getBootstrapData = async (req, res) => {
         if (!membersByGym[gId]) membersByGym[gId] = [];
         membersByGym[gId].push(serializeMember(m, attendanceByMember[String(m._id)] || [], planDurationLookup));
       });
+
+      Object.keys(trashedMembersByGym).forEach((gId) => {
+        trashedMembersByGym[gId].sort(
+          (a, b) => new Date(b.deletedAtIso).getTime() - new Date(a.deletedAtIso).getTime()
+        );
+      });
     }
 
     paymentDocs.forEach((p) => {
+      if (trashedMemberIds.has(String(p.memberId))) return;
       const gId = String(p.gymId);
       if (!memberPaymentsByGym[gId]) memberPaymentsByGym[gId] = [];
       memberPaymentsByGym[gId].push(serializePayment(p));
     });
 
     ledgerDocs.forEach((p) => {
+      if (trashedMemberIds.has(String(p.memberId))) return;
       const gId = String(p.gymId);
       if (!gymLedgerByGym[gId]) gymLedgerByGym[gId] = [];
       gymLedgerByGym[gId].push(serializePayment(p));
@@ -747,6 +798,7 @@ exports.getBootstrapData = async (req, res) => {
         gyms,
         plansByGym,
         membersByGym,
+        trashedMembersByGym,
         memberStatsByGym,
         memberPaymentsByGym,
         gymLedgerByGym,
@@ -1033,7 +1085,7 @@ exports.createMember = async (req, res) => {
 
     const [gymDoc, currentMemberCount] = await Promise.all([
       Gym.findById(gymId).select('saasPlan'),
-      Member.countDocuments({ gymId })
+      Member.countDocuments({ gymId, isDeleted: { $ne: true } })
     ]);
     if (!gymDoc) {
       return res.status(404).json({ success: false, message: 'Gym not found' });
@@ -1051,11 +1103,13 @@ exports.createMember = async (req, res) => {
     const resolvedPlanPrice = Number(planPrice) > 0 ? Number(planPrice) : 1200;
     const resolvedDurationDays = Number(planDurationDays) > 0 ? Number(planDurationDays) : 30;
 
-    const existingRoll = await Member.findOne({ gymId, rollNo: rollNo.trim() }).select('_id');
+    const existingRoll = await Member.findOne({ gymId, rollNo: rollNo.trim() }).select('_id isDeleted');
     if (existingRoll) {
       return res.status(400).json({
         success: false,
-        message: `Roll No. #${rollNo.trim()} already exists in this gym. Please use a different Roll No.`
+        message: existingRoll.isDeleted
+          ? `Roll No. #${rollNo.trim()} is in Recently Deleted (Trash). Restore them or delete them permanently from Trash first.`
+          : `Roll No. #${rollNo.trim()} already exists in this gym. Please use a different Roll No.`
       });
     }
 
@@ -1176,7 +1230,7 @@ exports.createMember = async (req, res) => {
  */
 exports.toggleMemberStatus = async (req, res) => {
   try {
-    const member = await Member.findOne({ _id: req.params.memberId, gymId: req.params.gymId });
+    const member = await Member.findOne({ _id: req.params.memberId, gymId: req.params.gymId, isDeleted: { $ne: true } });
     if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
 
     const isCurrentlyActive = member.status === 'ACTIVE' && new Date(member.expiryDate) > new Date();
@@ -1256,34 +1310,135 @@ exports.toggleMemberStatus = async (req, res) => {
 
 /**
  * DELETE /api/dashboard/gyms/:gymId/members/:memberId
- * Permanently removes a member AND all of their payment history & ledger entries from MongoDB
+ * Soft-deletes a member into 30-day Trash by default.
+ * Pass ?permanent=true to permanently delete the member & all records immediately (before 30 days).
  */
 exports.deleteMember = async (req, res) => {
   try {
     const { gymId, memberId } = req.params;
-    const deleted = await Member.findOneAndDelete({ _id: memberId, gymId });
-    if (!deleted) {
+    const isPermanent =
+      String(req.query?.permanent || '').toLowerCase() === 'true' ||
+      Boolean(req.body?.permanent);
+
+    const actorRole = req.gym?.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'GYM_OWNER';
+
+    if (isPermanent) {
+      const target = await Member.findOne({ _id: memberId, gymId })
+        .select('_id gymId name rollNo photoFileId')
+        .lean();
+      if (!target) {
+        return res.status(404).json({ success: false, message: 'Member not found' });
+      }
+
+      await permanentlyDeleteMembers([target], {
+        actorRole,
+        details: 'Member & all billing records permanently deleted before 30-day expiry'
+      });
+
+      return res.status(200).json({
+        success: true,
+        permanent: true,
+        deletedMemberId: memberId
+      });
+    }
+
+    const now = new Date();
+    const trashed = await Member.findOneAndUpdate(
+      { _id: memberId, gymId, isDeleted: { $ne: true } },
+      { $set: { isDeleted: true, deletedAt: now } },
+      { new: true }
+    );
+    if (!trashed) {
       return res.status(404).json({ success: false, message: 'Member not found' });
     }
 
-    const { deleteImageKitFiles } = require('../services/imagekitService');
-    await Promise.all([
-      Payment.deleteMany({ gymId, memberId }),
-      GymLedgerEntry.deleteMany({ gymId, memberId }),
-      Attendance.deleteMany({ gymId, memberId }),
-      deleted.photoFileId ? deleteImageKitFiles([deleted.photoFileId]) : Promise.resolve(),
-      AuditLog.create({
-        gymId,
-        actorRole: req.gym?.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'GYM_OWNER',
-        action: 'MEMBER_DELETED',
-        memberId: String(deleted._id),
-        memberName: deleted.name,
-        rollNo: deleted.rollNo,
-        details: 'Member & all billing records permanently deleted'
-      }).catch(() => {})
+    AuditLog.create({
+      gymId,
+      actorRole,
+      action: 'MEMBER_TRASHED',
+      memberId: String(trashed._id),
+      memberName: trashed.name,
+      rollNo: trashed.rollNo,
+      details: `Moved to ${TRASH_RETENTION_DAYS}-day Trash (auto-deletes on ${formatDisplayDate(
+        new Date(now.getTime() + TRASH_RETENTION_MS)
+      )})`
+    }).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      trashed: true,
+      deletedMemberId: memberId,
+      trashedMember: serializeTrashedMember(trashed)
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /api/dashboard/gyms/:gymId/members/:memberId/restore
+ * Restores a member from 30-day Trash back to the active gym directory
+ */
+exports.restoreMember = async (req, res) => {
+  try {
+    const { gymId, memberId } = req.params;
+    const trashed = await Member.findOne({ _id: memberId, gymId, isDeleted: true });
+    if (!trashed) {
+      return res.status(404).json({ success: false, message: 'Member not found in Trash.' });
+    }
+
+    const deletedMs = trashed.deletedAt ? new Date(trashed.deletedAt).getTime() : 0;
+    if (deletedMs && Date.now() - deletedMs >= TRASH_RETENTION_MS) {
+      await permanentlyDeleteMembers([trashed], {
+        actorRole: 'SUPER_ADMIN',
+        details: `Auto-deleted permanently after ${TRASH_RETENTION_DAYS}-day Trash period`
+      });
+      return res.status(410).json({
+        success: false,
+        message: `30-day Trash window expired. ${trashed.name} (#${trashed.rollNo}) was permanently deleted.`
+      });
+    }
+
+    const [gymDoc, currentMemberCount] = await Promise.all([
+      Gym.findById(gymId).select('saasPlan'),
+      Member.countDocuments({ gymId, isDeleted: { $ne: true } })
+    ]);
+    if (!gymDoc) {
+      return res.status(404).json({ success: false, message: 'Gym not found' });
+    }
+    const memberLimit = gymDoc.saasPlan === 'PRO+' ? 800 : gymDoc.saasPlan === 'PRO' ? 500 : 200;
+    if (currentMemberCount >= memberLimit) {
+      return res.status(403).json({
+        success: false,
+        code: 'MEMBER_LIMIT_REACHED',
+        message: `Member limit reached (${currentMemberCount}/${memberLimit} on ${gymDoc.saasPlan} Plan). Permanently delete another member first to restore.`
+      });
+    }
+
+    trashed.isDeleted = false;
+    trashed.deletedAt = null;
+    await trashed.save();
+
+    AuditLog.create({
+      gymId,
+      actorRole: req.gym?.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'GYM_OWNER',
+      action: 'MEMBER_RESTORED',
+      memberId: String(trashed._id),
+      memberName: trashed.name,
+      rollNo: trashed.rollNo,
+      details: 'Member restored from 30-day Trash'
+    }).catch(() => {});
+
+    const [memberLogs, planDurationLookup] = await Promise.all([
+      fetchMemberAttendanceLogs(gymId, trashed._id),
+      getGymPlanDurationLookup(gymId)
     ]);
 
-    return res.status(200).json({ success: true, deletedMemberId: memberId });
+    return res.status(200).json({
+      success: true,
+      restoredMemberId: memberId,
+      member: serializeMember(trashed, memberLogs, planDurationLookup)
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -1348,7 +1503,7 @@ exports.recordMemberPayment = async (req, res) => {
     }
     const resolvedMode = String(mode).toUpperCase() === 'UPI' ? 'UPI' : 'CASH';
 
-    const member = await Member.findOne({ _id: memberId, gymId });
+    const member = await Member.findOne({ _id: memberId, gymId, isDeleted: { $ne: true } });
     if (!member) return res.status(404).json({ success: false, message: 'Member not found' });
 
     const now = new Date();
@@ -1500,7 +1655,7 @@ exports.markMemberReminderSent = async (req, res) => {
     }
 
     const member = await Member.findOneAndUpdate(
-      { _id: memberId, gymId },
+      { _id: memberId, gymId, isDeleted: { $ne: true } },
       { lastReminderMilestone: milestone, lastReminderSentAt: new Date() },
       { new: true }
     );
@@ -1958,21 +2113,21 @@ exports.recordMemberCheckIn = async (req, res) => {
 
     let member = null;
     if (memberId) {
-      member = await Member.findOne({ _id: memberId, gymId });
+      member = await Member.findOne({ _id: memberId, gymId, isDeleted: { $ne: true } });
     }
     if (!member && qrCode) {
       const cleanQr = String(qrCode).trim();
-      member = await Member.findOne({ gymId, uniqueQrCode: cleanQr });
+      member = await Member.findOne({ gymId, uniqueQrCode: cleanQr, isDeleted: { $ne: true } });
       if (!member && cleanQr.toUpperCase().startsWith('GYM-')) {
         const parts = cleanQr.split('-');
         const extractedRoll = parts[2] || '';
         if (extractedRoll) {
-          member = await Member.findOne({ gymId, rollNo: extractedRoll });
+          member = await Member.findOne({ gymId, rollNo: extractedRoll, isDeleted: { $ne: true } });
         }
       }
     }
     if (!member && rollNo) {
-      member = await Member.findOne({ gymId, rollNo: String(rollNo).trim() });
+      member = await Member.findOne({ gymId, rollNo: String(rollNo).trim(), isDeleted: { $ne: true } });
     }
     if (!member) {
       return res.status(404).json({ success: false, message: 'Member QR pass not found in this gym.' });
@@ -2040,17 +2195,21 @@ exports.getGymAttendance = async (req, res) => {
     const requestedDate = String(req.query?.date || '').trim();
     const dateKey = requestedDate || calendarMonth.todayKey;
 
+    const trashedIds = await Member.find({ gymId, isDeleted: true }).distinct('_id');
+    const trashedExclude = trashedIds.length > 0 ? { memberId: { $nin: trashedIds } } : {};
+
     const logsQuery =
       dateKey === 'ALL'
         ? Attendance.find({
             gymId,
+            ...trashedExclude,
             dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey }
           })
             .sort({ checkedInAt: -1 })
             .limit(2000)
             .lean()
         : dateKey >= calendarMonth.monthStartKey && dateKey <= calendarMonth.monthEndKey
-        ? Attendance.find({ gymId, dateKey }).sort({ checkedInAt: -1 }).limit(500).lean()
+        ? Attendance.find({ gymId, ...trashedExclude, dateKey }).sort({ checkedInAt: -1 }).limit(500).lean()
         : Promise.resolve([]);
 
     const [attendanceQrToken, rawDocs, todayCountFromDb, monthlyGrantedDocs] = await Promise.all([
@@ -2060,6 +2219,7 @@ exports.getGymAttendance = async (req, res) => {
         ? Promise.resolve(null)
         : Attendance.countDocuments({
             gymId,
+            ...trashedExclude,
             dateKey: calendarMonth.todayKey,
             status: 'GRANTED'
           }),
@@ -2067,6 +2227,7 @@ exports.getGymAttendance = async (req, res) => {
         ? Promise.resolve(null)
         : Attendance.find({
             gymId,
+            ...trashedExclude,
             dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey },
             status: 'GRANTED'
           })
@@ -2317,7 +2478,7 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
       Attendance.find(query).sort({ checkedInAt: 1 }).limit(5000),
       isDaily
         ? Promise.resolve([])
-        : Member.find({ gymId }).select('name rollNo shift planName')
+        : Member.find({ gymId, isDeleted: { $ne: true } }).select('name rollNo shift planName')
     ]);
 
     const docs = collapseSameDayAttendanceLogs(rawPdfDocs);
@@ -2539,13 +2700,14 @@ async function findMemberByIdentifier(gymId, rawInput, { lean = false } = {}) {
   const digits = String(rawInput || '').replace(/\D/g, '');
   const last10 = digits.slice(-10);
 
-  let q = Member.findOne({ gymId, rollNo: normalizedRoll });
+  let q = Member.findOne({ gymId, rollNo: normalizedRoll, isDeleted: { $ne: true } });
   if (lean) q = q.select('name rollNo status').lean();
   let member = await q;
 
   if (!member && last10.length === 10) {
     let q2 = Member.findOne({
       gymId,
+      isDeleted: { $ne: true },
       $or: [
         { phone: rawInput },
         { phone: { $regex: `${last10.split('').join('[\\s-]*')}$` } }
@@ -2877,7 +3039,7 @@ exports.updateMember = async (req, res) => {
     const { gymId, memberId } = req.params;
     const { name, phone, email, shift, photoUrl, photoFileId } = req.body || {};
 
-    const member = await Member.findOne({ _id: memberId, gymId });
+    const member = await Member.findOne({ _id: memberId, gymId, isDeleted: { $ne: true } });
     if (!member) {
       return res.status(404).json({ success: false, message: 'Member not found' });
     }

@@ -25,6 +25,7 @@ import {
   FileText,
   History,
   CalendarCheck2,
+  RotateCcw,
   X
 } from 'lucide-react';
 import SidebarLayout from '../../components/common/SidebarLayout';
@@ -48,6 +49,7 @@ import {
   apiUpdateMember,
   apiToggleMemberStatus,
   apiDeleteMember,
+  apiRestoreMember,
   apiCreateGymPlan,
   apiDeleteGymPlan,
   apiRecordMemberPayment,
@@ -71,6 +73,9 @@ export default function GymDashboard({
   setSearchQuery,
   members = [],
   setMembers,
+  trashedMembers = [],
+  setTrashedMembers,
+  onRefreshData,
   gymPlans = [],
   setGymPlans,
   payments = [],
@@ -84,11 +89,13 @@ export default function GymDashboard({
   onLogout
 }) {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'members' | 'attendance' | 'plans' | 'payments'
-  const [memberStatusFilter, setMemberStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'EXPIRED' | 'LEAST_INTERACT'
+  const [memberStatusFilter, setMemberStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'EXPIRED' | 'LEAST_INTERACT' | 'TRASH'
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [selectedPassMember, setSelectedPassMember] = useState(null);
   const [selectedDetailMember, setSelectedDetailMember] = useState(null);
   const [memberToRemove, setMemberToRemove] = useState(null);
+  const [memberToPermanentlyDelete, setMemberToPermanentlyDelete] = useState(null);
+  const [restoringMemberId, setRestoringMemberId] = useState('');
   const [receiptToSend, setReceiptToSend] = useState(null);
   const [pendingSaveAction, setPendingSaveAction] = useState(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -325,8 +332,11 @@ export default function GymDashboard({
   };
 
   const visibleActiveMembers = filterByQueryAndShift(activeMembers);
+  const visibleTrashedMembers = filterByQueryAndShift(trashedMembers);
   const visibleDirectoryMembers = filterByQueryAndShift(
-    memberStatusFilter === 'ACTIVE'
+    memberStatusFilter === 'TRASH'
+      ? trashedMembers
+      : memberStatusFilter === 'ACTIVE'
       ? activeMembers
       : memberStatusFilter === 'INACTIVE'
       ? inactiveMembers
@@ -1416,9 +1426,11 @@ export default function GymDashboard({
   const handleConfirmRemoveMember = async () => {
     if (!memberToRemove) return;
     const target = memberToRemove;
+    let trashedEntry = null;
     if (dbConnected) {
       try {
-        await apiDeleteMember(gymProfile.id, target.id);
+        const res = await apiDeleteMember(gymProfile.id, target.id);
+        trashedEntry = res?.trashedMember || null;
       } catch (err) {
         showToast(err.message);
         setMemberToRemove(null);
@@ -1433,7 +1445,67 @@ export default function GymDashboard({
     setLedgerEntries((prev) =>
       prev.filter((p) => p.memberId !== target.id && !(p.rollNo === target.rollNo && p.memberName === target.name))
     );
+    if (setTrashedMembers) {
+      const fallbackTrashed = trashedEntry || {
+        ...target,
+        deletedAt: new Date()
+          .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          .replace(/ /g, '-'),
+        deletedAtIso: new Date().toISOString(),
+        permanentDeleteAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+          .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          .replace(/ /g, '-'),
+        trashDaysLeft: 30
+      };
+      setTrashedMembers((prev) => [fallbackTrashed, ...prev.filter((t) => t.id !== target.id)]);
+    }
     setMemberToRemove(null);
+    showToast(`${target.name} (#${target.rollNo}) moved to 30-day Trash. You can restore or permanently delete anytime.`);
+  };
+
+  const handleRestoreMember = async (trashed) => {
+    if (!trashed?.id) return;
+    setRestoringMemberId(trashed.id);
+    try {
+      let restoredObj = null;
+      if (dbConnected) {
+        const res = await apiRestoreMember(gymProfile.id, trashed.id);
+        restoredObj = res?.member || null;
+      }
+      setTrashedMembers?.((prev) => prev.filter((t) => t.id !== trashed.id));
+      if (restoredObj) {
+        setMembers((prev) => [restoredObj, ...prev.filter((m) => m.id !== restoredObj.id)]);
+      }
+      if (dbConnected && onRefreshData) {
+        await onRefreshData();
+      }
+      showToast(`${trashed.name} (#${trashed.rollNo}) restored from Trash.`);
+    } catch (err) {
+      showToast(err?.message || 'Failed to restore member from Trash.');
+      if (err?.status === 410) {
+        setTrashedMembers?.((prev) => prev.filter((t) => t.id !== trashed.id));
+      }
+    } finally {
+      setRestoringMemberId('');
+    }
+  };
+
+  const handleConfirmPermanentDeleteMember = async () => {
+    if (!memberToPermanentlyDelete) return;
+    const target = memberToPermanentlyDelete;
+    if (dbConnected) {
+      try {
+        await apiDeleteMember(gymProfile.id, target.id, { permanent: true });
+      } catch (err) {
+        showToast(err.message);
+        setMemberToPermanentlyDelete(null);
+        return;
+      }
+    }
+
+    setTrashedMembers?.((prev) => prev.filter((t) => t.id !== target.id));
+    setMembers((prev) => prev.filter((m) => m.id !== target.id));
+    setMemberToPermanentlyDelete(null);
     showToast(`All data of ${target.name} (#${target.rollNo}) permanently deleted from site & database.`);
   };
 
@@ -1727,7 +1799,7 @@ export default function GymDashboard({
                         setMemberToRemove(member);
                       }}
                       className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-colors"
-                      title="Remove Member & All Data"
+                      title="Move Member to 30-Day Trash"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -2177,7 +2249,7 @@ export default function GymDashboard({
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  {/* Status Filter: All / Active / Paused / Expired / Least Interact */}
+                  {/* Status Filter: All / Active / Paused / Expired / Least Interact / Trash */}
                   <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs flex-wrap">
                     {[
                       { id: 'ALL', label: `All (${members.length})` },
@@ -2186,14 +2258,15 @@ export default function GymDashboard({
                         ? [{ id: 'INACTIVE', label: `Paused (${inactiveMembers.length})` }]
                         : []),
                       { id: 'EXPIRED', label: `Expired (${expiredMembers.length})` },
-                      { id: 'LEAST_INTERACT', label: `Least Interact (${leastInteractMembers.length})` }
+                      { id: 'LEAST_INTERACT', label: `Least Interact (${leastInteractMembers.length})` },
+                      { id: 'TRASH', label: `Trash (${trashedMembers.length})` }
                     ].map((st) => (
                       <button
                         key={st.id}
                         onClick={() => setMemberStatusFilter(st.id)}
                         className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors ${
                           memberStatusFilter === st.id
-                            ? st.id === 'EXPIRED'
+                            ? st.id === 'EXPIRED' || st.id === 'TRASH'
                               ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                               : st.id === 'LEAST_INTERACT'
                               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
@@ -2226,7 +2299,99 @@ export default function GymDashboard({
                   </div>
                 </div>
               </div>
-              {renderMemberRows(visibleDirectoryMembers)}
+
+              {memberStatusFilter === 'TRASH' ? (
+                <div>
+                  <div className="px-6 py-3 bg-amber-500/5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+                    <span>
+                      Members in Trash are hidden from your directory &amp; QR check-in. They are{' '}
+                      <strong className="text-white">automatically and permanently deleted</strong> from this site and database after{' '}
+                      <strong className="text-amber-300">30 days</strong> — or you can restore or delete them permanently right now.
+                    </span>
+                  </div>
+                  {visibleTrashedMembers.length === 0 ? (
+                    <div className="text-center py-12 px-4 text-xs text-slate-500">
+                      Trash is empty. Deleted members stay here for 30 days before permanent deletion.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
+                          <tr>
+                            <th className="py-3 px-6">Member Details</th>
+                            <th className="py-3 px-6">Shift &amp; Plan</th>
+                            <th className="py-3 px-6">Deleted On</th>
+                            <th className="py-3 px-6">Auto-Deletes In</th>
+                            <th className="py-3 px-6 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {visibleTrashedMembers.map((tm) => (
+                            <tr key={tm.id} className="hover:bg-rose-500/[0.03] transition-colors">
+                              <td className="py-3.5 px-6">
+                                <div className="flex items-center gap-3">
+                                  <MemberAvatar member={tm} className="w-9 h-9 rounded-xl border border-slate-700 opacity-75" />
+                                  <div>
+                                    <p className="font-bold text-white">
+                                      {tm.name}{' '}
+                                      <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded ml-1">
+                                        #{tm.rollNo}
+                                      </span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-400">{tm.phone}</p>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-6">
+                                <p className="font-semibold text-slate-200">{tm.planName}</p>
+                                <p className="text-[10px] text-slate-500">{tm.shift}</p>
+                              </td>
+                              <td className="py-3.5 px-6 text-slate-300 font-semibold">
+                                {tm.deletedAt || '--'}
+                              </td>
+                              <td className="py-3.5 px-6">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300">
+                                  {tm.trashDaysLeft}d left
+                                </span>
+                                {tm.permanentDeleteAt && (
+                                  <p className="text-[10px] text-slate-500 mt-0.5">
+                                    Purges {tm.permanentDeleteAt}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-6 text-right">
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={restoringMemberId === tm.id}
+                                    onClick={() => handleRestoreMember(tm)}
+                                    className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                                    title="Restore member, payments, and attendance back to active directory"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    {restoringMemberId === tm.id ? 'Restoring...' : 'Restore'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setMemberToPermanentlyDelete(tm)}
+                                    className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-bold text-[11px] inline-flex items-center gap-1.5 transition-colors"
+                                    title="Permanently delete before 30 days from both site and database"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    Delete Forever
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                renderMemberRows(visibleDirectoryMembers)
+              )}
             </div>
           )}
 
@@ -3104,9 +3269,22 @@ export default function GymDashboard({
         isOpen={!!memberToRemove}
         onClose={() => setMemberToRemove(null)}
         onConfirm={handleConfirmRemoveMember}
-        title={`Remove ${memberToRemove?.name || 'Member'}?`}
-        message={`Warning: All data of ${memberToRemove?.name} (#${memberToRemove?.rollNo}) — profile details, shift timing, membership history, and payment records — will be permanently deleted from this site and the database.`}
-        confirmLabel="Remove Member & All Data"
+        eyebrow="30-Day Recycle Bin"
+        tone="warning"
+        title={`Move ${memberToRemove?.name || 'Member'} to Trash?`}
+        message={`${memberToRemove?.name} (#${memberToRemove?.rollNo}) will be moved to Trash for 30 days. You can restore them anytime within 30 days, or permanently delete them earlier. After 30 days, all data will be permanently deleted from this site and the database.`}
+        confirmLabel="Move to Trash"
+      />
+
+      <ConfirmDeleteModal
+        isOpen={!!memberToPermanentlyDelete}
+        onClose={() => setMemberToPermanentlyDelete(null)}
+        onConfirm={handleConfirmPermanentDeleteMember}
+        eyebrow="Permanent Delete (Cannot Undo)"
+        tone="danger"
+        title={`Permanently Delete ${memberToPermanentlyDelete?.name || 'Member'}?`}
+        message={`Warning: All data of ${memberToPermanentlyDelete?.name} (#${memberToPermanentlyDelete?.rollNo}) — profile, photo, attendance, and payment history — will be permanently deleted right now from this site and the database before the 30-day period ends.`}
+        confirmLabel="Delete Forever"
       />
 
       <WhatsAppReceiptModal

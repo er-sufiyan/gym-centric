@@ -55,6 +55,7 @@ export default function App() {
   const [activeGymId, setActiveGymId] = useState('');
   const [plansByGym, setPlansByGym] = useState({});
   const [membersByGym, setMembersByGym] = useState({});
+  const [trashedMembersByGym, setTrashedMembersByGym] = useState({});
   const [memberStatsByGym, setMemberStatsByGym] = useState({});
   const [memberPaymentsByGym, setMemberPaymentsByGym] = useState({});
   const [gymLedgerByGym, setGymLedgerByGym] = useState({});
@@ -66,6 +67,7 @@ export default function App() {
     setActiveGymId('');
     setPlansByGym({});
     setMembersByGym({});
+    setTrashedMembersByGym({});
     setMemberStatsByGym({});
     setMemberPaymentsByGym({});
     setGymLedgerByGym({});
@@ -91,6 +93,7 @@ export default function App() {
         gyms: dbGyms,
         plansByGym: dbPlans,
         membersByGym: dbMembers,
+        trashedMembersByGym: dbTrashedMembers,
         memberStatsByGym: dbMemberStats,
         memberPaymentsByGym: dbPayments,
         gymLedgerByGym: dbLedger,
@@ -117,6 +120,7 @@ export default function App() {
         setActiveGymId((prevId) => (nextGyms.some((g) => g.id === prevId) ? prevId : nextGyms[0]?.id || ''));
         setPlansByGym(dbPlans || {});
         setMembersByGym(dbMembers || {});
+        setTrashedMembersByGym(dbTrashedMembers || {});
         setMemberStatsByGym(dbMemberStats || {});
         setMemberPaymentsByGym(dbPayments || {});
         setGymLedgerByGym(dbLedger || dbPayments || {});
@@ -205,6 +209,15 @@ export default function App() {
     });
   };
 
+  const setScopedTrashedMembers = (updater) => {
+    if (!activeGym?.id) return;
+    setTrashedMembersByGym((prev) => {
+      const current = prev[activeGym.id] || [];
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return { ...prev, [activeGym.id]: next };
+    });
+  };
+
   const setScopedPlans = (updater) => {
     if (!activeGym?.id) return;
     setPlansByGym((prev) => {
@@ -262,6 +275,11 @@ export default function App() {
       return remaining;
     });
     setMembersByGym((prev) => {
+      const next = { ...prev };
+      delete next[gymId];
+      return next;
+    });
+    setTrashedMembersByGym((prev) => {
       const next = { ...prev };
       delete next[gymId];
       return next;
@@ -450,6 +468,9 @@ export default function App() {
       setSearchQuery={setSearchQuery}
       members={membersByGym[loggedInGym.id] || []}
       setMembers={setScopedMembers}
+      trashedMembers={trashedMembersByGym[loggedInGym.id] || []}
+      setTrashedMembers={setScopedTrashedMembers}
+      onRefreshData={() => syncFromDatabase(authenticatedOwner?.token)}
       gymPlans={plansByGym[loggedInGym.id] || []}
       setGymPlans={setScopedPlans}
       payments={memberPaymentsByGym[loggedInGym.id] || []}

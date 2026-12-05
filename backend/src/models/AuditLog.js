@@ -18,6 +18,8 @@ const auditLogSchema = new mongoose.Schema(
       enum: [
         'MEMBER_CREATED',
         'MEMBER_UPDATED',
+        'MEMBER_TRASHED',
+        'MEMBER_RESTORED',
         'MEMBER_DELETED',
         'PAYMENT_RECORDED',
         'STATUS_CHANGED'

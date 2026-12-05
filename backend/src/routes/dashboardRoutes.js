@@ -12,6 +12,7 @@ const {
   createMember,
   toggleMemberStatus,
   deleteMember,
+  restoreMember,
   createGymPlan,
   deleteGymPlan,
   recordMemberPayment,
@@ -63,6 +64,7 @@ router.post('/gyms/:gymId/members', protect, authorizeGymScope, requireActiveSub
 router.put('/gyms/:gymId/members/:memberId', protect, authorizeGymScope, requireActiveSubscription, updateMember);
 router.patch('/gyms/:gymId/members/:memberId/status', protect, authorizeGymScope, requireActiveSubscription, toggleMemberStatus);
 router.delete('/gyms/:gymId/members/:memberId', protect, authorizeGymScope, requireActiveSubscription, deleteMember);
+router.post('/gyms/:gymId/members/:memberId/restore', protect, authorizeGymScope, requireActiveSubscription, restoreMember);
 router.post('/gyms/:gymId/plans', protect, authorizeGymScope, requireActiveSubscription, createGymPlan);
 router.delete('/gyms/:gymId/plans/:planId', protect, authorizeGymScope, requireActiveSubscription, deleteGymPlan);
 router.post('/gyms/:gymId/payments', protect, authorizeGymScope, requireActiveSubscription, recordMemberPayment);

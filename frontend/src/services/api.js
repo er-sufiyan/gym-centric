@@ -188,8 +188,13 @@ export const apiSendReceiptEmail = (gymId, payload) =>
 export const apiToggleMemberStatus = (gymId, memberId) =>
   request(`/gyms/${gymId}/members/${memberId}/status`, { method: 'PATCH' });
 
-export const apiDeleteMember = (gymId, memberId) =>
-  request(`/gyms/${gymId}/members/${memberId}`, { method: 'DELETE' });
+export const apiDeleteMember = (gymId, memberId, { permanent = false } = {}) =>
+  request(`/gyms/${gymId}/members/${memberId}${permanent ? '?permanent=true' : ''}`, {
+    method: 'DELETE'
+  });
+
+export const apiRestoreMember = (gymId, memberId) =>
+  request(`/gyms/${gymId}/members/${memberId}/restore`, { method: 'POST' });
 
 export const apiCreateGymPlan = (gymId, payload) =>
   request(`/gyms/${gymId}/plans`, { method: 'POST', body: JSON.stringify(payload) });

@@ -103,14 +103,25 @@ const memberSchema = new mongoose.Schema(
       type: String,
       unique: true,
       index: true
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+      index: true
     }
   },
   { timestamps: true }
 );
 
-// Members are retained until explicitly deleted by the Gym Owner (which removes all member data)
+// Members are retained until moved to 30-day Trash and either purged after 30 days or permanently deleted
 memberSchema.index({ gymId: 1, rollNo: 1 }, { unique: true });
 memberSchema.index({ gymId: 1, phone: 1 });
 memberSchema.index({ gymId: 1, status: 1, expiryDate: 1 });
+memberSchema.index({ gymId: 1, isDeleted: 1, deletedAt: 1 });
 
 module.exports = mongoose.model('Member', memberSchema);
