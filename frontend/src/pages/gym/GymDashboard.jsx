@@ -88,7 +88,7 @@ export default function GymDashboard({
   allowPortalSwitch = true,
   onLogout
 }) {
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'members' | 'attendance' | 'plans' | 'payments'
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'members' | 'attendance' | 'plans' | 'payments' | 'trash'
   const [memberStatusFilter, setMemberStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'EXPIRED' | 'LEAST_INTERACT' | 'TRASH'
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [selectedPassMember, setSelectedPassMember] = useState(null);
@@ -392,7 +392,8 @@ export default function GymDashboard({
       ? [{ id: 'attendance', label: 'Attendance', icon: CalendarCheck2, count: attendanceCount }]
       : []),
     { id: 'plans', label: 'Gym Plans', icon: Settings2, count: gymPlans.length },
-    { id: 'payments', label: 'Fee Ledger', icon: Receipt, count: monthlyPayments.length }
+    { id: 'payments', label: 'Fee Ledger', icon: Receipt, count: monthlyPayments.length },
+    { id: 'trash', label: 'Trash', icon: Trash2, count: trashedMembers.length }
   ];
 
   const syncTodayAttendanceOntoMembers = React.useCallback(
@@ -1813,6 +1814,97 @@ export default function GymDashboard({
     </div>
   );
 
+  const renderTrashSection = () => (
+    <div>
+      <div className="px-6 py-3 bg-amber-500/5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+        <span>
+          Members in Trash are hidden from your directory &amp; QR check-in. They are{' '}
+          <strong className="text-white">automatically and permanently deleted</strong> from this site and database after{' '}
+          <strong className="text-amber-300">30 days</strong> — or you can restore or delete them permanently right now.
+        </span>
+      </div>
+      {visibleTrashedMembers.length === 0 ? (
+        <div className="text-center py-12 px-4 text-xs text-slate-500">
+          Trash is empty. Deleted members stay here for 30 days before permanent deletion.
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
+              <tr>
+                <th className="py-3 px-6">Member Details</th>
+                <th className="py-3 px-6">Shift &amp; Plan</th>
+                <th className="py-3 px-6">Deleted On</th>
+                <th className="py-3 px-6">Auto-Deletes In</th>
+                <th className="py-3 px-6 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {visibleTrashedMembers.map((tm) => (
+                <tr key={tm.id} className="hover:bg-rose-500/[0.03] transition-colors">
+                  <td className="py-3.5 px-6">
+                    <div className="flex items-center gap-3">
+                      <MemberAvatar member={tm} className="w-9 h-9 rounded-xl border border-slate-700 opacity-75" />
+                      <div>
+                        <p className="font-bold text-white">
+                          {tm.name}{' '}
+                          <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded ml-1">
+                            #{tm.rollNo}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-400">{tm.phone}</p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-6">
+                    <p className="font-semibold text-slate-200">{tm.planName}</p>
+                    <p className="text-[10px] text-slate-500">{tm.shift}</p>
+                  </td>
+                  <td className="py-3.5 px-6 text-slate-300 font-semibold">
+                    {tm.deletedAt || '--'}
+                  </td>
+                  <td className="py-3.5 px-6">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300">
+                      {tm.trashDaysLeft}d left
+                    </span>
+                    {tm.permanentDeleteAt && (
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        Purges {tm.permanentDeleteAt}
+                      </p>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-6 text-right">
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={restoringMemberId === tm.id}
+                        onClick={() => handleRestoreMember(tm)}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                        title="Restore member, payments, and attendance back to active directory"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        {restoringMemberId === tm.id ? 'Restoring...' : 'Restore'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMemberToPermanentlyDelete(tm)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-bold text-[11px] inline-flex items-center gap-1.5 transition-colors"
+                        title="Permanently delete before 30 days from both site and database"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Forever
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <SidebarLayout
       brandInitial={gymProfile?.logoInitial || 'GY'}
@@ -2300,98 +2392,7 @@ export default function GymDashboard({
                 </div>
               </div>
 
-              {memberStatusFilter === 'TRASH' ? (
-                <div>
-                  <div className="px-6 py-3 bg-amber-500/5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
-                    <span>
-                      Members in Trash are hidden from your directory &amp; QR check-in. They are{' '}
-                      <strong className="text-white">automatically and permanently deleted</strong> from this site and database after{' '}
-                      <strong className="text-amber-300">30 days</strong> — or you can restore or delete them permanently right now.
-                    </span>
-                  </div>
-                  {visibleTrashedMembers.length === 0 ? (
-                    <div className="text-center py-12 px-4 text-xs text-slate-500">
-                      Trash is empty. Deleted members stay here for 30 days before permanent deletion.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
-                          <tr>
-                            <th className="py-3 px-6">Member Details</th>
-                            <th className="py-3 px-6">Shift &amp; Plan</th>
-                            <th className="py-3 px-6">Deleted On</th>
-                            <th className="py-3 px-6">Auto-Deletes In</th>
-                            <th className="py-3 px-6 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-800/60">
-                          {visibleTrashedMembers.map((tm) => (
-                            <tr key={tm.id} className="hover:bg-rose-500/[0.03] transition-colors">
-                              <td className="py-3.5 px-6">
-                                <div className="flex items-center gap-3">
-                                  <MemberAvatar member={tm} className="w-9 h-9 rounded-xl border border-slate-700 opacity-75" />
-                                  <div>
-                                    <p className="font-bold text-white">
-                                      {tm.name}{' '}
-                                      <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded ml-1">
-                                        #{tm.rollNo}
-                                      </span>
-                                    </p>
-                                    <p className="text-[11px] text-slate-400">{tm.phone}</p>
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-6">
-                                <p className="font-semibold text-slate-200">{tm.planName}</p>
-                                <p className="text-[10px] text-slate-500">{tm.shift}</p>
-                              </td>
-                              <td className="py-3.5 px-6 text-slate-300 font-semibold">
-                                {tm.deletedAt || '--'}
-                              </td>
-                              <td className="py-3.5 px-6">
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300">
-                                  {tm.trashDaysLeft}d left
-                                </span>
-                                {tm.permanentDeleteAt && (
-                                  <p className="text-[10px] text-slate-500 mt-0.5">
-                                    Purges {tm.permanentDeleteAt}
-                                  </p>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-6 text-right">
-                                <div className="inline-flex items-center justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={restoringMemberId === tm.id}
-                                    onClick={() => handleRestoreMember(tm)}
-                                    className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
-                                    title="Restore member, payments, and attendance back to active directory"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    {restoringMemberId === tm.id ? 'Restoring...' : 'Restore'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setMemberToPermanentlyDelete(tm)}
-                                    className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-bold text-[11px] inline-flex items-center gap-1.5 transition-colors"
-                                    title="Permanently delete before 30 days from both site and database"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    Delete Forever
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                renderMemberRows(visibleDirectoryMembers)
-              )}
+              {memberStatusFilter === 'TRASH' ? renderTrashSection() : renderMemberRows(visibleDirectoryMembers)}
             </div>
           )}
 
@@ -2707,6 +2708,39 @@ export default function GymDashboard({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TRASH TAB (30-DAY RECYCLE BIN) */}
+          {activeTab === 'trash' && (
+            <div className="glass-card rounded-2xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-rose-400">
+                    30-Day Recycle Bin
+                  </p>
+                  <h3 className="text-sm font-bold text-white mt-0.5">
+                    Recently Deleted Members ({visibleTrashedMembers.length})
+                  </h3>
+                </div>
+
+                <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs self-start">
+                  {['ALL', 'MORNING', 'EVENING'].map((sh) => (
+                    <button
+                      key={sh}
+                      onClick={() => setShiftFilter(sh)}
+                      className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors ${
+                        shiftFilter === sh
+                          ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                          : 'text-slate-400 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      {sh}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {renderTrashSection()}
             </div>
           )}
         </div>
