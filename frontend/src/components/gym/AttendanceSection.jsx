@@ -22,6 +22,7 @@ import {
   Minimize2,
   BarChart3,
   Trash2,
+  LogIn,
   LogOut,
   X
 } from 'lucide-react';
@@ -46,6 +47,10 @@ function getCurrentIstTimeInput() {
     minute: '2-digit',
     hour12: false
   }).format(new Date());
+}
+
+function isLogCheckedOut(log) {
+  return Boolean(log?.isCheckedOut || log?.checkedOutAt || log?.checkOutTimeLabel);
 }
 
 function playAttendanceChime(kind = 'GRANTED') {
@@ -193,7 +198,8 @@ export default function AttendanceSection({
   const [checkOutTimeInput, setCheckOutTimeInput] = useState(getCurrentIstTimeInput);
   const [checkOutError, setCheckOutError] = useState('');
   const [isSavingCheckOut, setIsSavingCheckOut] = useState(false);
-  const [viewMode, setViewMode] = useState('logs'); // 'logs' | 'monthly' | 'absent'
+  const [viewMode, setViewMode] = useState('logs'); // 'logs' | 'ingym' | 'out' | 'monthly' | 'absent'
+  const [kioskFeedFilter, setKioskFeedFilter] = useState('ALL'); // 'ALL' | 'IN_GYM' | 'OUT'
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'GRANTED' | 'DENIED'
   const [searchText, setSearchText] = useState('');
@@ -525,50 +531,76 @@ export default function AttendanceSection({
       selectedDate && selectedDate !== 'ALL' ? selectedDate : getTodayDateKey()
     );
 
-  const filteredLogs = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    return logs.filter((log) => {
-      const matchesShift = shiftFilter === 'ALL' || log.shift === shiftFilter;
-      const matchesStatus = statusFilter === 'ALL' || log.status === statusFilter;
+  const matchesSearchAndShift = useCallback(
+    (item, nameField = 'memberName') => {
+      const q = searchText.trim().toLowerCase();
+      const matchesShift = shiftFilter === 'ALL' || item.shift === shiftFilter;
       const matchesQuery =
         !q ||
-        String(log.memberName || '').toLowerCase().includes(q) ||
-        String(log.rollNo || '').toLowerCase().includes(q);
-      return matchesShift && matchesStatus && matchesQuery;
-    });
-  }, [logs, shiftFilter, statusFilter, searchText]);
-
-  const filteredMonthlyMembers = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    return members.filter((m) => {
-      const matchesShift = shiftFilter === 'ALL' || m.shift === shiftFilter;
-      const matchesQuery =
-        !q ||
-        String(m.name || '').toLowerCase().includes(q) ||
-        String(m.rollNo || '').toLowerCase().includes(q);
+        String(item[nameField] || '').toLowerCase().includes(q) ||
+        String(item.rollNo || '').toLowerCase().includes(q);
       return matchesShift && matchesQuery;
-    });
-  }, [members, shiftFilter, searchText]);
+    },
+    [shiftFilter, searchText]
+  );
+
+  const filteredLogs = useMemo(
+    () =>
+      logs.filter((log) => {
+        const matchesStatus = statusFilter === 'ALL' || log.status === statusFilter;
+        return matchesStatus && matchesSearchAndShift(log, 'memberName');
+      }),
+    [logs, statusFilter, matchesSearchAndShift]
+  );
+
+  const filteredInGymLogs = useMemo(
+    () =>
+      logs.filter(
+        (log) =>
+          log.status === 'GRANTED' &&
+          !isLogCheckedOut(log) &&
+          log.dateKey === todayDateKey &&
+          matchesSearchAndShift(log, 'memberName')
+      ),
+    [logs, todayDateKey, matchesSearchAndShift]
+  );
+
+  const filteredOutLogs = useMemo(
+    () =>
+      logs.filter(
+        (log) =>
+          log.status === 'GRANTED' &&
+          isLogCheckedOut(log) &&
+          matchesSearchAndShift(log, 'memberName')
+      ),
+    [logs, matchesSearchAndShift]
+  );
+
+  const displayedLogs =
+    viewMode === 'ingym'
+      ? filteredInGymLogs
+      : viewMode === 'out'
+      ? filteredOutLogs
+      : filteredLogs;
+
+  const filteredMonthlyMembers = useMemo(
+    () => members.filter((m) => matchesSearchAndShift(m, 'name')),
+    [members, matchesSearchAndShift]
+  );
 
   const activeNotMarkedMembers = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
     return members
       .filter((m) => {
         const isActive = m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) > 0;
         if (!isActive || m.todayCheckedIn) return false;
-        const matchesShift = shiftFilter === 'ALL' || m.shift === shiftFilter;
-        const matchesQuery =
-          !q ||
-          String(m.name || '').toLowerCase().includes(q) ||
-          String(m.rollNo || '').toLowerCase().includes(q);
-        return matchesShift && matchesQuery;
+        return matchesSearchAndShift(m, 'name');
       })
       .sort(
         (a, b) =>
           (b.daysSinceLastAttendance ?? b.attendanceSummary?.daysSinceLastAttendance ?? 0) -
           (a.daysSinceLastAttendance ?? a.attendanceSummary?.daysSinceLastAttendance ?? 0)
       );
-  }, [members, shiftFilter, searchText]);
+  }, [members, matchesSearchAndShift]);
 
   const maxHourlyCount = useMemo(
     () => Math.max(1, ...(hourlyStats || []).map((s) => Number(s.count) || 0)),
@@ -581,6 +613,31 @@ export default function AttendanceSection({
   );
 
   const grantedCount = useMemo(() => logs.filter((l) => l.status === 'GRANTED').length, [logs]);
+  const inGymTodayCount = useMemo(() => {
+    if (selectedDate === todayDateKey || selectedDate === 'ALL') {
+      return logs.filter(
+        (l) => l.status === 'GRANTED' && !isLogCheckedOut(l) && l.dateKey === todayDateKey
+      ).length;
+    }
+    return members.filter((m) => m.todayCheckedIn && !m.todayCheckOutTime).length;
+  }, [logs, members, selectedDate, todayDateKey]);
+  const checkedOutCount = useMemo(
+    () => logs.filter((l) => l.status === 'GRANTED' && isLogCheckedOut(l)).length,
+    [logs]
+  );
+  const kioskInGymCount = useMemo(
+    () => logs.filter((l) => l.status === 'GRANTED' && !isLogCheckedOut(l)).length,
+    [logs]
+  );
+  const kioskFilteredLogs = useMemo(() => {
+    if (kioskFeedFilter === 'IN_GYM') {
+      return logs.filter((l) => l.status === 'GRANTED' && !isLogCheckedOut(l));
+    }
+    if (kioskFeedFilter === 'OUT') {
+      return logs.filter((l) => l.status === 'GRANTED' && isLogCheckedOut(l));
+    }
+    return logs;
+  }, [logs, kioskFeedFilter]);
   const deniedCount = useMemo(() => logs.filter((l) => l.status === 'DENIED').length, [logs]);
   const morningCount = useMemo(
     () => logs.filter((l) => l.status === 'GRANTED' && l.shift === 'MORNING').length,
@@ -704,11 +761,69 @@ export default function AttendanceSection({
 
         {/* Right: Quick Desk Check-In + Summary */}
         <div className="lg:col-span-5 glass-card rounded-2xl p-6 flex flex-col justify-between gap-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-            <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('logs');
+                setStatusFilter('ALL');
+              }}
+              className={`p-2.5 rounded-xl bg-[#060b0e] border transition-colors ${
+                viewMode === 'logs' && statusFilter !== 'DENIED'
+                  ? 'border-emerald-500/45'
+                  : 'border-slate-800 hover:border-emerald-500/35'
+              }`}
+              title="View all attendance logs"
+            >
               <p className="text-[10px] font-bold text-slate-400 uppercase">Present</p>
               <p className="text-lg font-black text-emerald-400 mt-0.5">{grantedCount}</p>
-            </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDate(getTodayDateKey());
+                setViewMode('ingym');
+              }}
+              className={`p-2.5 rounded-xl bg-[#060b0e] border transition-colors ${
+                viewMode === 'ingym'
+                  ? 'border-emerald-400/60 bg-emerald-500/10'
+                  : 'border-slate-800 hover:border-emerald-500/40'
+              }`}
+              title="View members currently inside the gym right now"
+            >
+              <p className="text-[10px] font-bold text-emerald-300 uppercase flex items-center justify-center gap-1">
+                <LogIn className="w-3 h-3" /> In Gym
+              </p>
+              <p className="text-lg font-black text-emerald-300 mt-0.5">{inGymTodayCount}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('out')}
+              className={`p-2.5 rounded-xl bg-[#060b0e] border transition-colors ${
+                viewMode === 'out'
+                  ? 'border-cyan-400/60 bg-cyan-500/10'
+                  : 'border-slate-800 hover:border-cyan-500/40'
+              }`}
+              title="View members who have already checked out"
+            >
+              <p className="text-[10px] font-bold text-cyan-300 uppercase flex items-center justify-center gap-1">
+                <LogOut className="w-3 h-3" /> Out
+              </p>
+              <p className="text-lg font-black text-cyan-300 mt-0.5">{checkedOutCount}</p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('absent')}
+              className={`p-2.5 rounded-xl bg-[#060b0e] border transition-colors ${
+                viewMode === 'absent'
+                  ? 'border-amber-400/60 bg-amber-500/10'
+                  : 'border-slate-800 hover:border-amber-500/40'
+              }`}
+              title="View active members not marked today"
+            >
+              <p className="text-[10px] font-bold text-slate-400 uppercase">Not Marked</p>
+              <p className="text-lg font-black text-amber-300 mt-0.5">{totalNotMarkedActiveCount}</p>
+            </button>
             <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800">
               <p className="text-[10px] font-bold text-slate-400 uppercase">AM / PM</p>
               <p className="text-lg font-black text-cyan-300 mt-0.5">
@@ -717,17 +832,20 @@ export default function AttendanceSection({
             </div>
             <button
               type="button"
-              onClick={() => setViewMode('absent')}
-              className="p-2.5 rounded-xl bg-[#060b0e] hover:border-amber-500/40 border border-slate-800 transition-colors"
-              title="View active members not marked today"
+              onClick={() => {
+                setViewMode('logs');
+                setStatusFilter('DENIED');
+              }}
+              className={`p-2.5 rounded-xl bg-[#060b0e] border transition-colors ${
+                viewMode === 'logs' && statusFilter === 'DENIED'
+                  ? 'border-rose-500/50 bg-rose-500/10'
+                  : 'border-slate-800 hover:border-rose-500/40'
+              }`}
+              title="View denied access attempts"
             >
-              <p className="text-[10px] font-bold text-slate-400 uppercase">Not Marked</p>
-              <p className="text-lg font-black text-amber-300 mt-0.5">{totalNotMarkedActiveCount}</p>
-            </button>
-            <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800">
               <p className="text-[10px] font-bold text-slate-400 uppercase">Denied</p>
               <p className="text-lg font-black text-rose-400 mt-0.5">{deniedCount}</p>
-            </div>
+            </button>
           </div>
 
           <form onSubmit={handleManualMark} className="space-y-2">
@@ -918,6 +1036,14 @@ export default function AttendanceSection({
               <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
                 {viewMode === 'logs'
                   ? `Owner Month: ${calendarMonthInfo.monthStartLabel} – ${calendarMonthInfo.monthEndLabel}`
+                  : viewMode === 'ingym'
+                  ? `Live Floor Status • Today (${todayDateKey})`
+                  : viewMode === 'out'
+                  ? `Completed Sessions • ${
+                      selectedDate === 'ALL'
+                        ? `${calendarMonthInfo.monthStartLabel} – ${calendarMonthInfo.monthEndLabel}`
+                        : selectedDate
+                    }`
                   : viewMode === 'absent'
                   ? 'Active Members Pending Today'
                   : 'Member Plan-Cycle Attendance History'}
@@ -925,6 +1051,10 @@ export default function AttendanceSection({
               <h3 className="text-sm font-bold text-white mt-0.5">
                 {viewMode === 'logs'
                   ? `Attendance Register (${filteredLogs.length})`
+                  : viewMode === 'ingym'
+                  ? `Currently In Gym (${filteredInGymLogs.length})`
+                  : viewMode === 'out'
+                  ? `Checked Out Members (${filteredOutLogs.length})`
                   : viewMode === 'absent'
                   ? `Not Marked Today (${activeNotMarkedMembers.length})`
                   : `Plan Attendance Summary (${filteredMonthlyMembers.length})`}
@@ -932,13 +1062,17 @@ export default function AttendanceSection({
               <p className="text-[10px] text-slate-400 mt-0.5">
                 {viewMode === 'logs'
                   ? `Calendar month resets on ${calendarMonthInfo.nextMonthStartLabel}. Download PDF for offline records (member plan cycles stay separate).`
+                  : viewMode === 'ingym'
+                  ? 'Members who checked in today and are still inside the gym. Tap Out when they leave.'
+                  : viewMode === 'out'
+                  ? 'Members who have already checked out with recorded exit time and workout duration.'
                   : viewMode === 'absent'
                   ? 'Active members who have not scanned QR or checked in today. Click Mark Present to record arrival.'
                   : 'Tracks each member based on their selected plan start & duration, unaffected by calendar month resets.'}
               </p>
             </div>
 
-            <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs self-start flex-wrap">
+            <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs self-start flex-wrap gap-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('logs')}
@@ -949,6 +1083,31 @@ export default function AttendanceSection({
                 }`}
               >
                 Daily Log
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDate(getTodayDateKey());
+                  setViewMode('ingym');
+                }}
+                className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors inline-flex items-center gap-1 ${
+                  viewMode === 'ingym'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                <LogIn className="w-3 h-3" /> In Gym ({inGymTodayCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('out')}
+                className={`px-3 py-1 rounded-lg font-bold text-[11px] transition-colors inline-flex items-center gap-1 ${
+                  viewMode === 'out'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                    : 'text-slate-400 hover:text-white border border-transparent'
+                }`}
+              >
+                <LogOut className="w-3 h-3" /> Out ({checkedOutCount})
               </button>
               <button
                 type="button"
@@ -987,7 +1146,7 @@ export default function AttendanceSection({
               />
             </div>
 
-            {viewMode === 'logs' && (
+            {(viewMode === 'logs' || viewMode === 'out') && (
               <div className="flex items-center gap-1.5 bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-1 text-xs">
                 <Calendar className="w-3.5 h-3.5 text-emerald-400" />
                 <input
@@ -1340,10 +1499,14 @@ export default function AttendanceSection({
               </table>
             </div>
           )
-        ) : filteredLogs.length === 0 ? (
+        ) : displayedLogs.length === 0 ? (
           <div className="text-center py-12 px-4 text-xs text-slate-500">
             {isLoading
               ? 'Loading attendance records...'
+              : viewMode === 'ingym'
+              ? 'No members are currently inside the gym right now.'
+              : viewMode === 'out'
+              ? 'No checked-out sessions found for this date/filter yet.'
               : 'No attendance records found for this date/filter. Members can scan the QR code above with their phone camera.'}
           </div>
         ) : (
@@ -1359,7 +1522,7 @@ export default function AttendanceSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
-                {filteredLogs.map((log) => {
+                {displayedLogs.map((log) => {
                   const memberObj = findMemberObj(log);
                   return (
                     <tr
@@ -1491,11 +1654,17 @@ export default function AttendanceSection({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
               <span className="px-3 py-1.5 rounded-xl bg-[#0b1418] border border-slate-800 font-mono text-xs font-bold text-cyan-300">
                 {kioskClock} IST
               </span>
               <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs font-extrabold text-emerald-300">
+                In Gym: {kioskInGymCount}
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-xs font-extrabold text-cyan-300">
+                Out: {checkedOutCount}
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-[#0b1418] border border-slate-800 text-xs font-bold text-slate-300">
                 Present Today: {grantedCount}
               </span>
               <button
@@ -1574,25 +1743,59 @@ export default function AttendanceSection({
 
             {/* Right: Live Recent Arrivals Feed */}
             <div className="lg:col-span-7 glass-card rounded-3xl p-6 flex flex-col">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-400">Live Desk Feed</p>
-                  <h3 className="text-base font-extrabold text-white mt-0.5">Recent Check-Ins Today</h3>
+                  <h3 className="text-base font-extrabold text-white mt-0.5">
+                    {kioskFeedFilter === 'IN_GYM'
+                      ? `Currently In Gym (${kioskInGymCount})`
+                      : kioskFeedFilter === 'OUT'
+                      ? `Already Checked Out (${checkedOutCount})`
+                      : 'Recent Check-Ins Today'}
+                  </h3>
                 </div>
-                {peakHour && (
-                  <span className="text-xs font-bold text-slate-300 bg-[#060b0e] border border-slate-800 px-3 py-1 rounded-xl">
-                    Peak Hour: <strong className="text-emerald-300">{peakHour.label}</strong>
-                  </span>
-                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs">
+                    {[
+                      { id: 'ALL', label: `All (${logs.length})` },
+                      { id: 'IN_GYM', label: `In Gym (${kioskInGymCount})` },
+                      { id: 'OUT', label: `Out (${checkedOutCount})` }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setKioskFeedFilter(tab.id)}
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-colors ${
+                          kioskFeedFilter === tab.id
+                            ? tab.id === 'OUT'
+                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : 'text-slate-400 hover:text-white border border-transparent'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  {peakHour && (
+                    <span className="text-xs font-bold text-slate-300 bg-[#060b0e] border border-slate-800 px-3 py-1 rounded-xl">
+                      Peak Hour: <strong className="text-emerald-300">{peakHour.label}</strong>
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="divide-y divide-slate-800/70 overflow-y-auto flex-1 max-h-[65vh] mt-2">
-                {logs.length === 0 ? (
+                {kioskFilteredLogs.length === 0 ? (
                   <div className="py-20 text-center text-sm text-slate-500">
-                    Waiting for members to scan QR or enter Roll No...
+                    {kioskFeedFilter === 'IN_GYM'
+                      ? 'No members are currently inside the gym right now.'
+                      : kioskFeedFilter === 'OUT'
+                      ? 'No members have checked out yet today.'
+                      : 'Waiting for members to scan QR or enter Roll No...'}
                   </div>
                 ) : (
-                  logs.slice(0, 15).map((log, idx) => {
+                  kioskFilteredLogs.slice(0, kioskFeedFilter === 'ALL' ? 15 : 30).map((log, idx) => {
                     const mObj = findMemberObj(log);
                     return (
                       <div
