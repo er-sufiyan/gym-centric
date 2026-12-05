@@ -10,9 +10,13 @@ import {
   User,
   MapPin,
   Dumbbell,
-  Phone
+  Phone,
+  Sparkles,
+  Star,
+  Check
 } from 'lucide-react';
 import Logo from '../../components/common/Logo';
+import { SAAS_PLAN_LIST, getSaasPrice, getSaasSavings } from '../../config/saasPlans';
 
 const AUTH_API_BASE = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL.replace(/\/dashboard\/?$/, '/auth')
@@ -44,7 +48,8 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regCity, setRegCity] = useState('');
-  const [regPlan, setRegPlan] = useState('BASE');
+  const [regPlan, setRegPlan] = useState('PRO');
+  const [regDuration, setRegDuration] = useState('10_DAYS');
 
   const switchToRegisterWithInput = () => {
     const trimmed = identifier.trim();
@@ -145,7 +150,8 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
           email: cleanEmail,
           phone: regPhone.trim(),
           city: regCity.trim() || 'India',
-          saasPlan: regPlan
+          saasPlan: regPlan,
+          duration: regDuration
         })
       });
 
@@ -255,7 +261,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
     <div className="min-h-screen bg-[#060b0e] text-slate-100 flex flex-col items-center justify-center p-4 relative overflow-hidden font-sans">
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[28rem] h-[28rem] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="w-full max-w-md z-10">
+      <div className={`w-full ${mode === 'REGISTER' && step === 'IDENTIFIER' ? 'max-w-xl' : 'max-w-md'} z-10 transition-all`}>
         {/* Brand Header */}
         <div className="flex flex-col items-center mb-6">
           <Logo variant="banner" size="md" />
@@ -553,19 +559,131 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                 </div>
               </div>
 
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                  Platform Plan
-                </label>
-                <select
-                  value={regPlan}
-                  onChange={(e) => setRegPlan(e.target.value)}
-                  className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500"
-                >
-                  <option value="BASE">Base Plan (Up to 200 Members • 30 Days Active)</option>
-                  <option value="PRO">Pro Plan (Up to 500 Members • QR Pass & Marketing • 30 Days Active)</option>
-                  <option value="PRO+">Pro+ Plan (Up to 800 Members • QR Attendance & Marketing • ₹5,000/mo)</option>
-                </select>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Choose Plan &amp; Billing Cycle
+                  </label>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-extrabold">
+                    <Sparkles className="w-3 h-3" /> 10-Day Free Trial Available
+                  </span>
+                </div>
+
+                {/* Duration Pills */}
+                <div className="grid grid-cols-5 gap-1 bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-[10px] font-bold">
+                  {[
+                    { id: '10_DAYS', label: '10d Free' },
+                    { id: '1_MONTH', label: 'Monthly' },
+                    { id: '3_MONTHS', label: '3 Months' },
+                    { id: '6_MONTHS', label: '6 Months' },
+                    { id: '1_YEAR', label: 'Yearly' }
+                  ].map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => setRegDuration(d.id)}
+                      className={`py-1.5 px-1 rounded-lg transition-all truncate ${
+                        regDuration === d.id
+                          ? d.id === '10_DAYS'
+                            ? 'bg-emerald-500 text-[#060b0e] font-extrabold'
+                            : 'bg-cyan-500 text-[#060b0e] font-extrabold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Plan Cards: BASE | PRO (MOST POPULAR) | PRO+ (BEST VALUE) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+                  {SAAS_PLAN_LIST.map((plan) => {
+                    const isSelected = regPlan === plan.id;
+                    const price = getSaasPrice(plan.id, regDuration);
+                    const monthlyRef = getSaasPrice(plan.id, '1_MONTH');
+                    const savings = getSaasSavings(plan.id, regDuration);
+                    const isPro = plan.id === 'PRO';
+                    const isProPlus = plan.id === 'PRO+';
+
+                    return (
+                      <button
+                        key={plan.id}
+                        type="button"
+                        onClick={() => setRegPlan(plan.id)}
+                        className={`relative text-left p-3 rounded-2xl border transition-all flex flex-col justify-between ${
+                          isSelected
+                            ? isProPlus
+                              ? 'bg-emerald-500/15 border-emerald-400 shadow-lg shadow-emerald-500/15'
+                              : 'bg-cyan-500/15 border-cyan-400 shadow-lg shadow-cyan-500/15'
+                            : isProPlus
+                            ? 'bg-[#060b0e] border-emerald-500/30 hover:border-emerald-400/60'
+                            : isPro
+                            ? 'bg-[#060b0e] border-cyan-500/30 hover:border-cyan-400/60'
+                            : 'bg-[#060b0e] border-slate-800 hover:border-slate-700 opacity-85'
+                        }`}
+                      >
+                        {plan.badge && (
+                          <span
+                            className={`absolute -top-2.5 left-3 px-2 py-0.5 rounded-full text-[9px] font-black tracking-wider inline-flex items-center gap-1 ${
+                              isProPlus
+                                ? 'bg-emerald-400 text-[#060b0e]'
+                                : 'bg-cyan-400 text-[#060b0e]'
+                            }`}
+                          >
+                            {isProPlus ? <Sparkles className="w-2.5 h-2.5" /> : <Star className="w-2.5 h-2.5" />}
+                            {plan.badge}
+                          </span>
+                        )}
+
+                        <div className="pt-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-extrabold text-white">{plan.name}</span>
+                            <span className="text-[10px] font-bold text-slate-400">{plan.memberLimit} max</span>
+                          </div>
+
+                          <div className="mt-1.5">
+                            {regDuration === '10_DAYS' ? (
+                              <>
+                                <p className="text-base font-black text-emerald-300">
+                                  ₹0 <span className="text-[10px] font-semibold text-slate-400">/ 10 days</span>
+                                </p>
+                                <p className="text-[10px] text-slate-400">
+                                  Then ₹{monthlyRef.toLocaleString()}/mo
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <p className="text-base font-black text-white">
+                                  ₹{price.toLocaleString()}
+                                </p>
+                                {savings > 0 ? (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-extrabold">
+                                    Save ₹{savings.toLocaleString()}
+                                  </span>
+                                ) : (
+                                  <p className="text-[10px] text-slate-500">per month</p>
+                                )}
+                              </>
+                            )}
+                          </div>
+
+                          <ul className="mt-2 space-y-1">
+                            {plan.features.slice(0, 3).map((feat) => (
+                              <li key={feat} className="text-[10px] text-slate-300 flex items-start gap-1 leading-tight">
+                                <Check
+                                  className={`w-3 h-3 flex-shrink-0 mt-0.5 ${
+                                    isProPlus ? 'text-emerald-400' : 'text-cyan-400'
+                                  }`}
+                                />
+                                <span>{feat}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <button
@@ -577,7 +695,11 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                   <RefreshCw className="w-4 h-4 animate-spin" />
                 ) : (
                   <>
-                    <span>Register & Send Email OTP</span>
+                    <span>
+                      {regDuration === '10_DAYS'
+                        ? `Start 10-Day Free Trial (${regPlan}) & Send OTP`
+                        : `Register ${regPlan} (₹${getSaasPrice(regPlan, regDuration).toLocaleString()}) & Send OTP`}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}

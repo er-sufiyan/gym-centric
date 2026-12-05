@@ -16,6 +16,7 @@ import {
   MessageCircle,
   Send,
   Trash2,
+  Image as ImageIcon,
   X
 } from 'lucide-react';
 import SidebarLayout from '../../components/common/SidebarLayout';
@@ -26,8 +27,10 @@ import WhatsAppReceiptModal from '../../components/common/WhatsAppReceiptModal';
 import GymOwnerDetailModal from '../../components/common/GymOwnerDetailModal';
 import BroadcastMessageModal from '../../components/common/BroadcastMessageModal';
 import ConfirmDeleteModal from '../../components/common/ConfirmDeleteModal';
+import PricingPosterModal from '../../components/common/PricingPosterModal';
 import { getOneYearHistory } from '../../utils/billingCycle';
 import { buildWhatsAppUrl } from '../../utils/whatsapp';
+import { SAAS_PRICING } from '../../config/saasPlans';
 import {
   apiCreateGym,
   apiToggleGymStatus,
@@ -71,6 +74,7 @@ export default function SuperAdminDashboard({
   const [isManualPayOpen, setIsManualPayOpen] = useState(false);
   const [isAddGymOpen, setIsAddGymOpen] = useState(false);
   const [isBroadcastOpen, setIsBroadcastOpen] = useState(false);
+  const [isPricingPosterOpen, setIsPricingPosterOpen] = useState(false);
   const [isSupportWaModalOpen, setIsSupportWaModalOpen] = useState(false);
   const [supportWaInput, setSupportWaInput] = useState(platformSettings?.supportWhatsApp || '');
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -102,7 +106,7 @@ export default function SuperAdminDashboard({
     city: '',
     address: '',
     saasPlan: 'PRO',
-    duration: '1_MONTH',
+    duration: '10_DAYS',
     paymentMode: 'UPI'
   });
 
@@ -420,7 +424,7 @@ export default function SuperAdminDashboard({
           city: '',
           address: '',
           saasPlan: 'PRO',
-          duration: '1_MONTH',
+          duration: '10_DAYS',
           paymentMode: 'UPI'
         });
         showToast(`${res.gym.gymName} saved to MongoDB!`);
@@ -449,14 +453,10 @@ export default function SuperAdminDashboard({
     }
 
     const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
-    const priceMap = {
-      BASE: { '10_DAYS': 0, '1_MONTH': 2000, '3_MONTHS': 5000, '6_MONTHS': 10000, '1_YEAR': 18000 },
-      PRO: { '10_DAYS': 0, '1_MONTH': 3000, '3_MONTHS': 8000, '6_MONTHS': 15000, '1_YEAR': 26000 },
-      'PRO+': { '10_DAYS': 0, '1_MONTH': 5000, '3_MONTHS': 12500, '6_MONTHS': 22500, '1_YEAR': 40000 }
-    };
+    const priceMap = SAAS_PRICING;
 
     const days = durationMap[newGymForm.duration] || 30;
-    const amount = priceMap[newGymForm.saasPlan]?.[newGymForm.duration] ?? 2000;
+    const amount = priceMap[newGymForm.saasPlan]?.[newGymForm.duration] ?? 999;
     const expiry = new Date();
     expiry.setDate(expiry.getDate() + days);
 
@@ -507,7 +507,7 @@ export default function SuperAdminDashboard({
       city: '',
       address: '',
       saasPlan: 'PRO',
-      duration: '1_MONTH',
+      duration: '10_DAYS',
       paymentMode: 'UPI'
     });
     showToast(`${createdGym.gymName} onboarded with isolated workspace!`);
@@ -853,6 +853,14 @@ export default function SuperAdminDashboard({
             >
               <MessageCircle className="w-4 h-4 text-emerald-400" />
               {platformSettings?.supportWhatsApp ? 'Support WhatsApp' : 'Set Support WhatsApp'}
+            </button>
+
+            <button
+              onClick={() => setIsPricingPosterOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-[#0b1418] hover:bg-slate-900 border border-slate-700/80 text-slate-200 font-semibold rounded-xl text-xs transition-colors"
+              title="Download or share updated SaaS Pricing Poster PNG"
+            >
+              <ImageIcon className="w-4 h-4 text-cyan-400" /> Pricing Poster
             </button>
 
             <button
@@ -1436,8 +1444,8 @@ export default function SuperAdminDashboard({
                     className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
                   >
                     <option value="BASE">BASE</option>
-                    <option value="PRO">PRO</option>
-                    <option value="PRO+">PRO+</option>
+                    <option value="PRO">PRO (Most Popular)</option>
+                    <option value="PRO+">PRO+ (Best Value)</option>
                   </select>
                 </div>
                 <div>
@@ -1449,11 +1457,11 @@ export default function SuperAdminDashboard({
                     onChange={(e) => setNewGymForm({ ...newGymForm, duration: e.target.value })}
                     className="w-full bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
                   >
-                    <option value="10_DAYS">10 Days Trial (Free)</option>
-                    <option value="1_MONTH">1 Month</option>
-                    <option value="3_MONTHS">3 Months</option>
-                    <option value="6_MONTHS">6 Months</option>
-                    <option value="1_YEAR">1 Year</option>
+                    <option value="10_DAYS">10-Day Free Trial (₹0)</option>
+                    <option value="1_MONTH">1 Month (₹{(SAAS_PRICING[newGymForm.saasPlan]?.['1_MONTH'] || 0).toLocaleString()})</option>
+                    <option value="3_MONTHS">3 Months (₹{(SAAS_PRICING[newGymForm.saasPlan]?.['3_MONTHS'] || 0).toLocaleString()})</option>
+                    <option value="6_MONTHS">6 Months (₹{(SAAS_PRICING[newGymForm.saasPlan]?.['6_MONTHS'] || 0).toLocaleString()})</option>
+                    <option value="1_YEAR">Yearly (₹{(SAAS_PRICING[newGymForm.saasPlan]?.['1_YEAR'] || 0).toLocaleString()})</option>
                   </select>
                 </div>
                 <div>
@@ -1727,6 +1735,12 @@ export default function SuperAdminDashboard({
         }}
       />
 
+      <PricingPosterModal
+        isOpen={isPricingPosterOpen}
+        onClose={() => setIsPricingPosterOpen(false)}
+        supportWhatsApp={platformSettings?.supportWhatsApp || ''}
+      />
+
       <ConfirmDeleteModal
         isOpen={!!paymentToDelete}
         onClose={() => setPaymentToDelete(null)}
@@ -1749,6 +1763,12 @@ export default function SuperAdminDashboard({
           setPaymentToDelete(null);
           showToast('SaaS transaction deleted from site and database.');
         }}
+      />
+
+      <PricingPosterModal
+        isOpen={isPricingPosterOpen}
+        onClose={() => setIsPricingPosterOpen(false)}
+        supportWhatsApp={platformSettings?.supportWhatsApp || ''}
       />
 
       <ConfirmDeleteModal

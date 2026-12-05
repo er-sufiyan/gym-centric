@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const whatsappService = require('../services/whatsappService');
 const emailService = require('../services/emailService');
 const { getJwtSecret } = require('../middleware/authMiddleware');
+const { resolveSaasPlan, resolveSaasDuration, getSaasDurationDays, getSaasPrice } = require('../config/saasPlans');
 
 // Helper to generate JWT Token
 const generateToken = (id, role) => {
@@ -464,7 +465,17 @@ exports.resendOtp = async (req, res) => {
  */
 exports.register = async (req, res) => {
   try {
-    const { gymName, ownerName, phone, email, city, address, password, saasPlan } = req.body;
+    const {
+      gymName,
+      ownerName,
+      phone,
+      email,
+      city,
+      address,
+      password,
+      saasPlan = 'PRO',
+      duration = '10_DAYS'
+    } = req.body;
     const last10 = extractLast10(phone);
     const cleanEmail = String(email || '').trim().toLowerCase();
 
@@ -494,6 +505,12 @@ exports.register = async (req, res) => {
     const otp = generateCryptoOtp();
     const formattedPhone = formatDisplayPhone(phone);
     const cleanCity = (city || 'India').trim();
+    const resolvedPlan = resolveSaasPlan(saasPlan, 'PRO');
+    const resolvedDuration = resolveSaasDuration(duration, '10_DAYS');
+    const trialOrPlanDays = getSaasDurationDays(resolvedDuration);
+    const initialPlanAmount = getSaasPrice(resolvedPlan, resolvedDuration);
+    const durationNote =
+      resolvedDuration === '10_DAYS' ? '10-Day Free Trial' : resolvedDuration.replace('_', ' ');
 
     const gym = await Gym.create({
       gymName: gymName.trim(),
@@ -503,15 +520,14 @@ exports.register = async (req, res) => {
       city: cleanCity,
       address: (address || cleanCity).trim(),
       password: password && password.length >= 6 ? password : `otp_${last10}_${Date.now()}`,
-      saasPlan: ['PRO', 'PRO+'].includes(saasPlan) ? saasPlan : 'BASE',
+      saasPlan: resolvedPlan,
       attendanceQrToken: crypto.randomBytes(12).toString('hex'),
-      validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      validUntil: new Date(Date.now() + trialOrPlanDays * 24 * 60 * 60 * 1000),
       status: 'ACTIVE',
       otp,
       otpExpiry: new Date(Date.now() + 5 * 60 * 1000)
     });
 
-    const initialPlanAmount = gym.saasPlan === 'PRO+' ? 5000 : gym.saasPlan === 'PRO' ? 3000 : 2000;
     await SaasPayment.create({
       gymId: gym._id,
       gymName: gym.gymName,
@@ -519,7 +535,7 @@ exports.register = async (req, res) => {
       invoiceNo: `INV-${Math.floor(1000 + Math.random() * 9000)}`,
       amount: initialPlanAmount,
       mode: 'UPI',
-      notes: `New ${gym.saasPlan} Onboarding (1 MONTH)`,
+      notes: `New ${gym.saasPlan} Onboarding (${durationNote})`,
       paymentDate: new Date()
     });
 

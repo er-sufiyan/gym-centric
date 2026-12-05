@@ -17,6 +17,13 @@ const {
   runRetentionCleanup,
   maybeRunRetentionCleanup
 } = require('../services/cleanupService');
+const {
+  resolveSaasPlan,
+  resolveSaasDuration,
+  getSaasDurationDays,
+  getSaasPrice,
+  getMemberLimit
+} = require('../config/saasPlans');
 // Heavy PDF/ImageKit/Email modules are lazy-loaded in the handlers that use them to speed up serverless cold starts.
 
 async function getPlatformSettingsPayload() {
@@ -867,17 +874,12 @@ exports.createGymOwner = async (req, res) => {
     }
 
     const formattedPhone = `+91 ${last10.slice(0, 5)} ${last10.slice(5)}`;
-    const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
-    const priceMap = {
-      BASE: { '10_DAYS': 0, '1_MONTH': 2000, '3_MONTHS': 5000, '6_MONTHS': 10000, '1_YEAR': 18000 },
-      PRO: { '10_DAYS': 0, '1_MONTH': 3000, '3_MONTHS': 8000, '6_MONTHS': 15000, '1_YEAR': 26000 },
-      'PRO+': { '10_DAYS': 0, '1_MONTH': 5000, '3_MONTHS': 12500, '6_MONTHS': 22500, '1_YEAR': 40000 }
-    };
-    const resolvedPlan = ['BASE', 'PRO', 'PRO+'].includes(saasPlan) ? saasPlan : 'PRO';
+    const resolvedPlan = resolveSaasPlan(saasPlan, 'PRO');
+    const resolvedDuration = resolveSaasDuration(duration, '1_MONTH');
     const resolvedMode = String(paymentMode).toUpperCase() === 'CASH' ? 'CASH' : 'UPI';
 
-    const days = durationMap[duration] || 30;
-    const amount = priceMap[resolvedPlan]?.[duration] ?? 2000;
+    const days = getSaasDurationDays(resolvedDuration);
+    const amount = getSaasPrice(resolvedPlan, resolvedDuration);
     const validUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
     const resolvedPassword =
       password && String(password).length >= 6
@@ -994,19 +996,18 @@ exports.deleteGymOwner = async (req, res) => {
  */
 exports.updateGymPlan = async (req, res) => {
   try {
-    const { saasPlan, duration = '1_MONTH', amount = 0, paymentMode = 'UPI' } = req.body || {};
-    const parsedAmount = Number(amount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
-      return res.status(400).json({ success: false, message: 'A valid non-negative amount is required.' });
-    }
+    const { saasPlan, duration = '1_MONTH', amount, paymentMode = 'UPI' } = req.body || {};
 
     const gym = await Gym.findById(req.params.gymId);
     if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
 
-    const resolvedPlan = ['BASE', 'PRO', 'PRO+'].includes(saasPlan) ? saasPlan : gym.saasPlan;
-    const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
-    const safeDuration = durationMap[duration] ? duration : '1_MONTH';
-    const days = durationMap[safeDuration];
+    const resolvedPlan = resolveSaasPlan(saasPlan, gym.saasPlan);
+    const safeDuration = resolveSaasDuration(duration, '1_MONTH');
+    const days = getSaasDurationDays(safeDuration);
+    const parsedAmount = amount !== undefined && amount !== '' ? Number(amount) : getSaasPrice(resolvedPlan, safeDuration);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      return res.status(400).json({ success: false, message: 'A valid non-negative amount is required.' });
+    }
     const resolvedMode = String(paymentMode).toUpperCase() === 'CASH' ? 'CASH' : 'UPI';
     const nextExpiry = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
@@ -1118,7 +1119,7 @@ exports.createMember = async (req, res) => {
     if (!gymDoc) {
       return res.status(404).json({ success: false, message: 'Gym not found' });
     }
-    const memberLimit = gymDoc.saasPlan === 'PRO+' ? 800 : gymDoc.saasPlan === 'PRO' ? 500 : 200;
+    const memberLimit = getMemberLimit(gymDoc.saasPlan);
     if (currentMemberCount >= memberLimit) {
       return res.status(403).json({
         success: false,
@@ -1437,7 +1438,7 @@ exports.restoreMember = async (req, res) => {
     if (!gymDoc) {
       return res.status(404).json({ success: false, message: 'Gym not found' });
     }
-    const memberLimit = gymDoc.saasPlan === 'PRO+' ? 800 : gymDoc.saasPlan === 'PRO' ? 500 : 200;
+    const memberLimit = getMemberLimit(gymDoc.saasPlan);
     if (currentMemberCount >= memberLimit) {
       return res.status(403).json({
         success: false,

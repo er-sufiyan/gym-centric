@@ -1,29 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, ShieldCheck, MessageCircle } from 'lucide-react';
+import { X, ShieldCheck, MessageCircle, Sparkles, Star } from 'lucide-react';
+import { SAAS_PRICING, getSaasSavings } from '../../config/saasPlans';
 
-const PRICING = {
-  BASE: {
-    '10_DAYS': 0,
-    '1_MONTH': 2000,
-    '3_MONTHS': 5000,
-    '6_MONTHS': 10000,
-    '1_YEAR': 18000
-  },
-  PRO: {
-    '10_DAYS': 0,
-    '1_MONTH': 3000,
-    '3_MONTHS': 8000,
-    '6_MONTHS': 15000,
-    '1_YEAR': 26000
-  },
-  'PRO+': {
-    '10_DAYS': 0,
-    '1_MONTH': 5000,
-    '3_MONTHS': 12500,
-    '6_MONTHS': 22500,
-    '1_YEAR': 40000
-  }
-};
+const PRICING = SAAS_PRICING;
 
 export default function PlanModal({ isOpen, onClose, gym, onSave }) {
   const [selectedPlan, setSelectedPlan] = useState(gym?.saasPlan || 'PRO');
@@ -44,11 +23,11 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
   const pricing = PRICING;
 
   const durationLabels = {
-    '10_DAYS': '10 Days Free Trial',
-    '1_MONTH': '1 Month Pass',
-    '3_MONTHS': '3 Months Pass (11%-17% Off)',
-    '6_MONTHS': '6 Months Pass (Popular)',
-    '1_YEAR': '1 Year Pass (Best Value)'
+    '10_DAYS': '10-Day Free Trial',
+    '1_MONTH': '1 Month (Monthly)',
+    '3_MONTHS': '3 Months',
+    '6_MONTHS': '6 Months',
+    '1_YEAR': '1 Year (Yearly)'
   };
 
   const isTrialDuration = selectedDuration === '10_DAYS';
@@ -132,12 +111,15 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
               <button
                 type="button"
                 onClick={() => handleSelectPlan('PRO')}
-                className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
+                className={`relative pt-3.5 pb-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
                   selectedPlan === 'PRO'
-                    ? 'border-cyan-500 bg-cyan-500/10 text-cyan-300'
-                    : 'border-slate-800 bg-[#060b0e] text-slate-400'
+                    ? 'border-cyan-400 bg-cyan-500/15 text-cyan-300 shadow-lg shadow-cyan-500/10'
+                    : 'border-cyan-500/30 bg-[#060b0e] text-slate-300'
                 }`}
               >
+                <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-cyan-400 text-[#060b0e] text-[8px] font-black tracking-wider whitespace-nowrap flex items-center gap-0.5">
+                  <Star className="w-2.5 h-2.5" /> MOST POPULAR
+                </span>
                 PRO
                 <span className="block text-[10px] font-normal text-cyan-400/80 mt-0.5">500 Members • QR &amp; Ads</span>
               </button>
@@ -145,12 +127,15 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
               <button
                 type="button"
                 onClick={() => handleSelectPlan('PRO+')}
-                className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
+                className={`relative pt-3.5 pb-2.5 px-2.5 rounded-xl border text-xs font-bold transition-all ${
                   selectedPlan === 'PRO+'
-                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-800 bg-[#060b0e] text-slate-400'
+                    ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300 shadow-lg shadow-emerald-500/10'
+                    : 'border-emerald-500/30 bg-[#060b0e] text-slate-300'
                 }`}
               >
+                <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-emerald-400 text-[#060b0e] text-[8px] font-black tracking-wider whitespace-nowrap flex items-center gap-0.5">
+                  <Sparkles className="w-2.5 h-2.5" /> BEST VALUE
+                </span>
                 PRO+
                 <span className="block text-[10px] font-normal text-emerald-400/80 mt-0.5">800 Members • Attendance</span>
               </button>
@@ -163,22 +148,32 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
               Select Validity Duration:
             </label>
             <div className="space-y-1.5">
-              {Object.keys(pricing[selectedPlan]).map((dur) => (
-                <label
-                  key={dur}
-                  onClick={() => handleSelectDuration(dur)}
-                  className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer text-xs transition-all ${
-                    selectedDuration === dur
-                      ? 'border-cyan-500/50 bg-cyan-500/10 text-white'
-                      : 'border-slate-800 bg-[#060b0e] text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <span className="font-semibold">{durationLabels[dur]}</span>
-                  <span className="font-extrabold text-cyan-300">
-                    ₹{pricing[selectedPlan][dur].toLocaleString()}
-                  </span>
-                </label>
-              ))}
+              {Object.keys(pricing[selectedPlan]).map((dur) => {
+                const savings = getSaasSavings(selectedPlan, dur);
+                return (
+                  <label
+                    key={dur}
+                    onClick={() => handleSelectDuration(dur)}
+                    className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer text-xs transition-all ${
+                      selectedDuration === dur
+                        ? 'border-cyan-500/50 bg-cyan-500/10 text-white'
+                        : 'border-slate-800 bg-[#060b0e] text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="font-semibold flex items-center gap-2">
+                      <span>{durationLabels[dur]}</span>
+                      {savings > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-extrabold">
+                          Save ₹{savings.toLocaleString()}
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-extrabold text-cyan-300">
+                      ₹{pricing[selectedPlan][dur].toLocaleString()}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           </div>
 

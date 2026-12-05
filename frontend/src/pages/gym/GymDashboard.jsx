@@ -26,6 +26,7 @@ import {
   History,
   CalendarCheck2,
   RotateCcw,
+  Sparkles,
   X
 } from 'lucide-react';
 import SidebarLayout from '../../components/common/SidebarLayout';
@@ -40,6 +41,7 @@ import BroadcastMessageModal from '../../components/common/BroadcastMessageModal
 import ConfirmDeleteModal from '../../components/common/ConfirmDeleteModal';
 import ExpiryRemindersModal from '../../components/common/ExpiryRemindersModal';
 import MemberAvatar from '../../components/common/MemberAvatar';
+import UpgradePlanModal from '../../components/common/UpgradePlanModal';
 import AttendanceSection from '../../components/gym/AttendanceSection';
 import { getCurrentMonthSection } from '../../utils/billingCycle';
 import { buildWhatsAppUrl, buildAbsentFollowUpUrl, getMemberExpiryReminder } from '../../utils/whatsapp';
@@ -110,6 +112,7 @@ export default function GymDashboard({
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
+  const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState(null);
   const [isUpdatingMember, setIsUpdatingMember] = useState(false);
   const [editMemberError, setEditMemberError] = useState('');
@@ -2103,6 +2106,18 @@ export default function GymDashboard({
                   </button>
                 </>
               )}
+
+              {!isProPlusPlan && (
+                <button
+                  type="button"
+                  onClick={() => setIsUpgradeModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-extrabold rounded-xl text-xs transition-colors"
+                  title="Compare BASE, PRO (Most Popular) & PRO+ (Best Value)"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                  {isProPlan ? 'Upgrade to PRO+ (Best Value)' : 'Upgrade Plan'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -2131,20 +2146,32 @@ export default function GymDashboard({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('members');
-                  setMemberStatusFilter(expiredMembers.length > 0 ? 'EXPIRED' : 'ALL');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex-shrink-0 transition-colors ${
-                  isMemberLimitReached
-                    ? 'bg-rose-500 hover:bg-rose-400 text-white'
-                    : 'bg-amber-400 hover:bg-amber-300 text-[#060b0e]'
-                }`}
-              >
-                Review Expired Members ({expiredMembers.length})
-              </button>
+              <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+                {!isProPlusPlan && (
+                  <button
+                    type="button"
+                    onClick={() => setIsUpgradeModalOpen(true)}
+                    className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Upgrade to {isProPlan ? 'PRO+ (800)' : 'PRO / PRO+'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('members');
+                    setMemberStatusFilter(expiredMembers.length > 0 ? 'EXPIRED' : 'ALL');
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-colors ${
+                    isMemberLimitReached
+                      ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                      : 'bg-amber-400 hover:bg-amber-300 text-[#060b0e]'
+                  }`}
+                >
+                  Review Expired Members ({expiredMembers.length})
+                </button>
+              </div>
             </div>
           )}
 
@@ -3465,6 +3492,13 @@ export default function GymDashboard({
           onMarkSent={handleMarkReminderSent}
         />
       )}
+
+      <UpgradePlanModal
+        isOpen={isUpgradeModalOpen}
+        onClose={() => setIsUpgradeModalOpen(false)}
+        gymProfile={gymProfile}
+        supportWhatsApp={platformSettings?.supportWhatsApp || ''}
+      />
     </SidebarLayout>
   );
 }
