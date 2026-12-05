@@ -73,31 +73,31 @@ export default function BroadcastMessageModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 flex-shrink-0">
               <MessageCircle className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
                 WhatsApp Broadcast
               </p>
-              <h3 className="text-sm font-bold text-white">{title}</h3>
+              <h3 className="text-sm font-bold text-white truncate">{title}</h3>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800/60"
+            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800/60 flex-shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
           <p className="text-xs text-slate-400">{subtitle}</p>
 
           {/* Target Audience Selector: All, Active, Expired, Remaining */}

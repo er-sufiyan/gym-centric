@@ -36,13 +36,13 @@ export default function TrendChart({
   const activePoint = hoveredIdx !== null ? points[hoveredIdx] : points[points.length - 1];
 
   return (
-    <div className="glass-card rounded-2xl p-6">
-      <div className="flex items-start justify-between gap-4 mb-4">
+    <div className="glass-card rounded-2xl p-4 sm:p-6">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-4 mb-4">
         <div>
           <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-cyan-400">{eyebrow}</p>
-          <h3 className="text-base font-bold text-white mt-1">{title}</h3>
+          <h3 className="text-sm sm:text-base font-bold text-white mt-1">{title}</h3>
         </div>
-        <div className="text-right">
+        <div className="sm:text-right">
           <p className="text-xs font-bold text-cyan-300">
             {valuePrefix}
             {activePoint.value.toLocaleString()}
@@ -55,7 +55,7 @@ export default function TrendChart({
       </div>
 
       <div className="w-full overflow-hidden">
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 overflow-visible">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-36 sm:h-44 overflow-visible">
           <defs>
             <linearGradient id="cyanAreaFill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.22" />
@@ -99,6 +99,7 @@ export default function TrendChart({
                 className="cursor-pointer"
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
+                onClick={() => setHoveredIdx(idx)}
               >
                 <circle cx={pt.x} cy={pt.y} r="14" fill="transparent" />
                 <circle

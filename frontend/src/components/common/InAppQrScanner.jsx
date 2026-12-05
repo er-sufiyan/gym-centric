@@ -294,17 +294,17 @@ export default function InAppQrScanner({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-slate-800 flex-shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center flex-shrink-0">
               <Camera className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-white">{title}</h3>
-              <p className="text-[11px] text-emerald-400 font-medium">
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-white truncate">{title}</h3>
+              <p className="text-[11px] text-emerald-400 font-medium truncate">
                 {cameraActive ? 'Live Camera Active • Point at QR Pass' : subtitle}
               </p>
             </div>
@@ -316,14 +316,14 @@ export default function InAppQrScanner({
               setScanError('');
               onClose();
             }}
-            className="text-slate-400 hover:text-white p-1 rounded-lg"
+            className="text-slate-400 hover:text-white p-1 rounded-lg flex-shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Viewport / Camera Box */}
-        <div className="p-5">
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1">
           <div className="relative aspect-square max-w-[280px] mx-auto rounded-2xl bg-slate-950 border-2 border-dashed border-emerald-500/50 flex flex-col items-center justify-center overflow-hidden">
             <video
               ref={videoRef}

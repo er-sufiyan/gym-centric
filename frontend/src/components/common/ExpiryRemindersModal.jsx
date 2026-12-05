@@ -37,19 +37,19 @@ export default function ExpiryRemindersModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 flex-shrink-0">
               <MessageCircle className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-emerald-400">
                 Auto-Written WhatsApp Reminders
               </p>
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-white truncate">
                 Expiring (3d / 2d / 1d) &amp; Expired Members
               </h3>
             </div>
@@ -57,14 +57,14 @@ export default function ExpiryRemindersModal({
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60"
+            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60 flex-shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Filter Pills */}
-        <div className="px-6 py-3 border-b border-slate-800/80 bg-[#060b0e]/60 flex items-center justify-between gap-2 flex-wrap">
+        <div className="px-4 sm:px-6 py-3 border-b border-slate-800/80 bg-[#060b0e]/60 flex items-center justify-between gap-2 flex-wrap flex-shrink-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             {FILTERS.map((f) => {
               const count = f.id === 'ALL' ? reminders.length : counts[f.id] || 0;

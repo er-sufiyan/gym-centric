@@ -347,12 +347,12 @@ export default function WhatsAppReceiptModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Top Bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 flex-shrink-0">
               {isAttendance ? (
                 <Clock className="w-4 h-4" />
               ) : isPlanSummary ? (
@@ -363,8 +363,8 @@ export default function WhatsAppReceiptModal({
                 <MessageCircle className="w-4 h-4" />
               )}
             </div>
-            <div>
-              <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400 truncate">
                 {isAttendanceCancel
                   ? 'Attendance Removal Notice'
                   : isAttendance
@@ -375,7 +375,7 @@ export default function WhatsAppReceiptModal({
                   ? 'WhatsApp Welcome Greeting'
                   : 'WhatsApp Receipt'}
               </p>
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-white truncate">
                 {isAttendanceCancel
                   ? 'Send Removal Notice & Delete Entry'
                   : isAttendance
@@ -395,18 +395,18 @@ export default function WhatsAppReceiptModal({
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800/60"
+            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800/60 flex-shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Summary Card */}
-        <div className="p-6 space-y-4">
-          <div className="p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2 text-xs">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800/80">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2 text-xs">
+            <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-800/80">
               <span className="flex items-center gap-1.5 font-bold text-cyan-300">
-                <Receipt className="w-3.5 h-3.5" />{' '}
+                <Receipt className="w-3.5 h-3.5 flex-shrink-0" />{' '}
                 {isAttendanceCancel
                   ? `Cancel Entry • ${receipt.date}`
                   : isAttendance
@@ -424,22 +424,22 @@ export default function WhatsAppReceiptModal({
               </span>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
               <span className="text-slate-400">{isSaas ? 'Gym Owner' : 'Member'}</span>
-              <span className="font-bold text-white">
+              <span className="font-bold text-white text-right">
                 {receipt.recipientName}
                 {receipt.rollNo ? ` (#${receipt.rollNo})` : receipt.gymId ? ` (${receipt.gymId})` : ''}
               </span>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
               <span className="text-slate-400">WhatsApp Number</span>
-              <span className="font-semibold text-emerald-400">{receipt.recipientPhone || 'Not provided'}</span>
+              <span className="font-semibold text-emerald-400 text-right">{receipt.recipientPhone || 'Not provided'}</span>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
               <span className="text-slate-400">Plan</span>
-              <span className="font-semibold text-slate-200">{receipt.planName}</span>
+              <span className="font-semibold text-slate-200 text-right">{receipt.planName}</span>
             </div>
 
             {receipt.shift && (
@@ -542,15 +542,15 @@ export default function WhatsAppReceiptModal({
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="space-y-2.5 pt-1">
             {/* Download, Share PDF, & Email Buttons */}
             {!isPlanSummary && !isAttendance && !isAttendanceCancel && (
-              <>
+              <div className={`grid gap-2 ${!requireSendToSave ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'}`}>
                 <button
                   type="button"
                   onClick={handleDownloadPdf}
                   disabled={isDownloadingPdf || isSending}
-                  className="flex-1 min-w-[110px] py-2.5 bg-[#060b0e] hover:bg-slate-900 border border-cyan-500/30 text-cyan-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  className="py-2.5 px-3 bg-[#060b0e] hover:bg-slate-900 border border-cyan-500/30 text-cyan-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
                   {isDownloadingPdf ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -563,7 +563,7 @@ export default function WhatsAppReceiptModal({
                   type="button"
                   onClick={handleSharePdf}
                   disabled={isDownloadingPdf || isSending}
-                  className="flex-1 min-w-[100px] py-2.5 bg-[#060b0e] hover:bg-slate-900 border border-emerald-500/30 text-emerald-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  className="py-2.5 px-3 bg-[#060b0e] hover:bg-slate-900 border border-emerald-500/30 text-emerald-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
                   title="One-tap share PDF directly to WhatsApp on mobile"
                 >
                   <Share2 className="w-3.5 h-3.5" />
@@ -574,7 +574,7 @@ export default function WhatsAppReceiptModal({
                     type="button"
                     onClick={handleSendEmail}
                     disabled={isSendingEmail || isSending}
-                    className="flex-1 min-w-[105px] py-2.5 bg-[#060b0e] hover:bg-slate-900 border border-violet-500/30 text-violet-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    className="col-span-2 sm:col-span-1 py-2.5 px-3 bg-[#060b0e] hover:bg-slate-900 border border-violet-500/30 text-violet-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
                     title={receipt.recipientEmail ? `Send PDF to ${receipt.recipientEmail}` : 'Add email on member to send'}
                   >
                     {isSendingEmail ? (
@@ -585,40 +585,42 @@ export default function WhatsAppReceiptModal({
                     {isSendingEmail ? 'Sending...' : 'Send Email'}
                   </button>
                 )}
-              </>
+              </div>
             )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSending}
-              className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition-colors disabled:opacity-60"
-            >
-              {requireSendToSave ? 'Cancel' : 'Close'}
-            </button>
-            <button
-              type="button"
-              onClick={handleSendWhatsApp}
-              disabled={isSending}
-              className="flex-1 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 disabled:opacity-60"
-            >
-              {isSending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Send className="w-3.5 h-3.5" />
-              )}{' '}
-              {isSending
-                ? 'Saving & Sending...'
-                : isAttendanceCancel
-                ? 'Send on WhatsApp & Remove'
-                : isAttendance
-                ? 'Send on WhatsApp & Mark'
-                : isPlanSummary
-                ? 'Send Active Plan'
-                : isWelcome
-                ? 'Send Greeting on WhatsApp'
-                : 'Send via WhatsApp'}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSending}
+                className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition-colors disabled:opacity-60"
+              >
+                {requireSendToSave ? 'Cancel' : 'Close'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSendWhatsApp}
+                disabled={isSending}
+                className="flex-1 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 disabled:opacity-60"
+              >
+                {isSending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}{' '}
+                {isSending
+                  ? 'Saving & Sending...'
+                  : isAttendanceCancel
+                  ? 'Send on WhatsApp & Remove'
+                  : isAttendance
+                  ? 'Send on WhatsApp & Mark'
+                  : isPlanSummary
+                  ? 'Send Active Plan'
+                  : isWelcome
+                  ? 'Send Greeting on WhatsApp'
+                  : 'Send via WhatsApp'}
+              </button>
+            </div>
           </div>
         </div>
       </div>

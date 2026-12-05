@@ -3,12 +3,15 @@
 @tailwind utilities;
 
 /* Custom Reset & Base (Obsidian Dark Reference Theme) */
+html,
 body {
   margin: 0;
   background-color: #060b0e;
   color: #f1f5f9;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Custom Scrollbar */

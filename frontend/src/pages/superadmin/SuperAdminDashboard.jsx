@@ -652,7 +652,7 @@ export default function SuperAdminDashboard({
 
     return (
       <div className="glass-card rounded-2xl overflow-hidden flex flex-col">
-        <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
               Privacy-Protected Counts Only
@@ -724,13 +724,73 @@ export default function SuperAdminDashboard({
           </div>
         </div>
 
-        <div className="overflow-x-auto flex-1">
+        <div className="flex-1">
           {memberReportRows.length === 0 ? (
             <div className="text-center py-14 px-4 text-xs text-slate-500">
               No gyms match your filter.
             </div>
           ) : (
-            <table className="w-full text-left text-xs">
+            <>
+              <div className="md:hidden divide-y divide-slate-800/70">
+                {memberReportRows.map(({ gym, stats }) => {
+                  const isSelected = selectedActiveGymId === gym.id;
+                  return (
+                    <div
+                      key={gym.id}
+                      onClick={() => setSelectedActiveGymId(isSelected ? 'ALL' : gym.id)}
+                      className={`p-4 space-y-2.5 text-xs cursor-pointer transition-colors ${
+                        isSelected ? 'bg-cyan-500/10' : 'hover:bg-white/[0.02]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-center font-bold text-[11px] text-cyan-300 flex-shrink-0">
+                            {gym.logoInitial}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-white text-xs truncate">{gym.gymName}</p>
+                            <p className="text-[10px] text-slate-500 truncate">
+                              {gym.ownerName} • {gym.status}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDetailGym(gym);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-[10px] font-bold border border-slate-700 flex-shrink-0"
+                        >
+                          View Gym
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 text-center bg-[#060b0e] p-2 rounded-xl border border-slate-800/80">
+                        <div>
+                          <p className="text-[9px] text-slate-500 uppercase">Active</p>
+                          <p className="font-extrabold text-cyan-300">{stats.active}</p>
+                        </div>
+                        <div>
+                          <p className="text-[9px] text-slate-500 uppercase">Expiring</p>
+                          <p className="font-extrabold text-amber-300">{stats.expiring}</p>
+                        </div>
+                        <div>
+                          <p className="text-[9px] text-slate-500 uppercase">Blocked</p>
+                          <p className="font-extrabold text-rose-400">{stats.blocked}</p>
+                        </div>
+                        <div>
+                          <p className="text-[9px] text-slate-500 uppercase">Total</p>
+                          <p className="font-extrabold text-white">{stats.total}</p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
               <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
                 <tr>
                   <th className="py-3 px-5">Gym &amp; Owner (Click to Filter)</th>
@@ -786,6 +846,8 @@ export default function SuperAdminDashboard({
                 })}
               </tbody>
             </table>
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -833,7 +895,7 @@ export default function SuperAdminDashboard({
             <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-cyan-400">
               Your Platform Overview
             </p>
-            <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight mt-1">
+            <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-white tracking-tight mt-1">
               Welcome back, Super Admin
             </h1>
             <p className="text-xs text-slate-400 mt-1">
@@ -955,7 +1017,7 @@ export default function SuperAdminDashboard({
         {/* TENANT REGISTRY & LOCKOUTS (SEPARATE SUPER ADMIN CONTROL) */}
         {activeTab === 'tenants' && (
           <div className="glass-card rounded-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
                   Separate Platform Control
@@ -963,7 +1025,7 @@ export default function SuperAdminDashboard({
                 <h3 className="text-sm font-bold text-white mt-0.5">Gym Tenant Registry &amp; Lockouts</h3>
               </div>
 
-              <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs">
+              <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs flex-wrap self-start sm:self-auto">
                 {['ALL', 'ACTIVE', 'EXPIRING', 'BLOCKED'].map((filterKey) => (
                   <button
                     key={filterKey}
@@ -980,7 +1042,110 @@ export default function SuperAdminDashboard({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="md:hidden divide-y divide-slate-800/70">
+              {filteredTenants.map((gym) => {
+                const gymStats = getGymMemberStats(gym.id);
+                const activeCount = gymStats.active;
+                return (
+                  <div
+                    key={gym.id}
+                    onClick={() => setSelectedDetailGym(gym)}
+                    className="p-4 space-y-3 text-xs hover:bg-cyan-500/[0.04] cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-center font-bold text-xs text-white flex-shrink-0">
+                          {gym.logoInitial}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-bold text-white text-sm truncate">{gym.gymName}</p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {gym.ownerName} • {gym.phone}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 ${
+                          gym.status === 'ACTIVE'
+                            ? 'bg-cyan-500/15 text-cyan-300'
+                            : 'bg-rose-500/20 text-rose-400'
+                        }`}
+                      >
+                        {gym.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-[#060b0e] border border-slate-800/80">
+                      <div>
+                        <p className="text-[10px] text-slate-500 uppercase font-bold">Plan &amp; Members</p>
+                        <p className="font-bold text-cyan-300 mt-0.5">{gym.saasPlan} PLAN</p>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          {gymStats.active} Active / {gymStats.total} Total
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-slate-500 uppercase font-bold">Validity</p>
+                        <p className="font-semibold text-white mt-0.5">{gym.validUntil}</p>
+                        <p
+                          className={`text-[10px] font-medium mt-0.5 ${
+                            gym.daysLeft <= 0
+                              ? 'text-rose-400 font-bold'
+                              : gym.daysLeft <= 7
+                              ? 'text-amber-400 font-bold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {gym.daysLeft > 0 ? `${gym.daysLeft} days left` : 'Expired'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => openSendActivePlan(gym, activeCount)}
+                        className="px-2.5 py-1.5 bg-emerald-500/15 text-emerald-300 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> Send Plan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedGymForPlan(gym);
+                          setIsPlanModalOpen(true);
+                        }}
+                        className="px-2.5 py-1.5 bg-slate-800 text-slate-200 rounded-lg text-[11px] font-bold"
+                      >
+                        Renew Plan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleGymStatus(gym.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black inline-flex items-center gap-1 ${
+                          gym.status === 'ACTIVE'
+                            ? 'bg-rose-500/10 text-rose-400'
+                            : 'bg-cyan-500/20 text-cyan-300'
+                        }`}
+                      >
+                        <Power className="w-3 h-3" />
+                        {gym.status === 'ACTIVE' ? 'Block' : 'Allow'}
+                      </button>
+                      {gym.status === 'BLOCKED' && (
+                        <button
+                          type="button"
+                          onClick={() => setGymToDelete(gym)}
+                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-rose-500/20 text-rose-300 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
                   <tr>
@@ -1140,7 +1305,7 @@ export default function SuperAdminDashboard({
 
         {/* SAAS BILLING LEDGER */}
         {activeTab === 'billing' && (
-          <div className="glass-card rounded-2xl p-6 space-y-4">
+          <div className="glass-card rounded-2xl p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
               <div>
                 <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
@@ -1150,7 +1315,7 @@ export default function SuperAdminDashboard({
                   SaaS Billing
                 </h3>
               </div>
-              <div className="flex items-center gap-2 text-xs font-bold">
+              <div className="flex items-center gap-2 text-xs font-bold flex-wrap">
                 <span className="px-3 py-1 rounded-lg bg-[#060b0e] border border-slate-800 text-slate-300">
                   UPI: ₹{totalUpi.toLocaleString()}
                 </span>
@@ -1169,19 +1334,19 @@ export default function SuperAdminDashboard({
                 {monthlySaasPayments.map((p) => (
                 <div
                   key={p.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-[#060b0e] border border-slate-800/80 text-xs"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-xl bg-[#060b0e] border border-slate-800/80 text-xs"
                 >
-                  <div className="flex items-center gap-3">
-                    <span className="px-2 py-1 rounded-md bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <span className="px-2 py-1 rounded-md bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400 flex-shrink-0">
                       #{p.invoiceNo || 'INV'}
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <span className="font-bold text-white">{p.gymName}</span>
                       <span className="text-slate-400 text-[11px] ml-2">({p.notes})</span>
-                      <p className="text-[10px] text-slate-500">Owner: {p.ownerName}</p>
+                      <p className="text-[10px] text-slate-500 truncate">Owner: {p.ownerName}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 self-end sm:self-center">
+                  <div className="flex items-center gap-2.5 sm:gap-3 self-start sm:self-center flex-wrap">
                     <span className="text-slate-400 text-[11px]">{p.date}</span>
                     <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300">
                       {p.mode}
@@ -1238,8 +1403,8 @@ export default function SuperAdminDashboard({
       />
 
       {isManualPayOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white">Record SaaS Payment</h3>
               <button onClick={() => setIsManualPayOpen(false)} className="text-slate-400 hover:text-white">
@@ -1279,7 +1444,7 @@ export default function SuperAdminDashboard({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Payment Mode
@@ -1340,8 +1505,8 @@ export default function SuperAdminDashboard({
       )}
 
       {isAddGymOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white">Onboard New Gym Owner</h3>
               <button onClick={() => setIsAddGymOpen(false)} className="text-slate-400 hover:text-white">
@@ -1363,7 +1528,7 @@ export default function SuperAdminDashboard({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Owner Name
@@ -1391,7 +1556,7 @@ export default function SuperAdminDashboard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Phone Number
@@ -1433,7 +1598,7 @@ export default function SuperAdminDashboard({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Plan
@@ -1553,9 +1718,9 @@ export default function SuperAdminDashboard({
       />
 
       {isSupportWaModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
                   <MessageCircle className="w-4 h-4" />
@@ -1763,12 +1928,6 @@ export default function SuperAdminDashboard({
           setPaymentToDelete(null);
           showToast('SaaS transaction deleted from site and database.');
         }}
-      />
-
-      <PricingPosterModal
-        isOpen={isPricingPosterOpen}
-        onClose={() => setIsPricingPosterOpen(false)}
-        supportWhatsApp={platformSettings?.supportWhatsApp || ''}
       />
 
       <ConfirmDeleteModal

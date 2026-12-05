@@ -195,117 +195,148 @@ export default function SidebarLayout({
       {/* Right Column: Minimal Top Header + Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar (Matching Reference Top Header) */}
-        <header className="sticky top-0 z-30 bg-[#060b0e]/90 backdrop-blur-md border-b border-slate-800/70 px-4 lg:px-8 py-3.5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 flex-1">
+        <header className="sticky top-0 z-30 bg-[#060b0e]/90 backdrop-blur-md border-b border-slate-800/70 px-3.5 sm:px-5 lg:px-8 py-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 flex-1 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 rounded-xl bg-[#0b1418] border border-slate-800 text-slate-300"
+                aria-label="Open navigation menu"
+                className="lg:hidden p-2 rounded-xl bg-[#0b1418] border border-slate-800 text-slate-300 hover:text-white flex-shrink-0"
               >
                 <Menu className="w-4 h-4" />
               </button>
 
               {/* Search Input */}
-              <div className="relative w-full max-w-sm">
+              <div className="relative flex-1 min-w-0 sm:max-w-sm">
                 <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   placeholder={searchPlaceholder}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#0b1418] border border-slate-800/90 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500/60 transition-colors"
+                  className="w-full bg-[#0b1418] border border-slate-800/90 rounded-xl pl-10 pr-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500/60 transition-colors"
                 />
               </div>
-            </div>
-
-            {/* Right: Portal Switcher + Tenant Switcher (Admin mode only) or Logout (Gym Owner mode) */}
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {allowPortalSwitch && (
-                <div className="flex items-center bg-[#0b1418] p-1 rounded-xl border border-slate-800/90 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveRole('superadmin');
-                      setSearchQuery('');
-                    }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                      activeRole === 'superadmin'
-                        ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                        : 'text-slate-400 hover:text-white border border-transparent'
-                    }`}
-                  >
-                    <Crown className="w-3.5 h-3.5" />
-                    Super Admin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveRole('gym');
-                      setSearchQuery('');
-                    }}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-all ${
-                      activeRole === 'gym'
-                        ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                        : 'text-slate-400 hover:text-white border border-transparent'
-                    }`}
-                  >
-                    <Dumbbell className="w-3.5 h-3.5" />
-                    Gym Owner
-                  </button>
-                </div>
-              )}
-
-              {allowPortalSwitch && activeRole === 'gym' && activeGym && (
-                <div className="relative bg-[#0b1418] border border-slate-800/90 rounded-xl px-3 py-1.5 flex items-center gap-2">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      activeGym.status === 'ACTIVE' ? 'bg-cyan-400' : 'bg-rose-400'
-                    }`}
-                  ></span>
-                  <select
-                    aria-label="Switch Gym Owner Account"
-                    value={activeGym.id}
-                    onChange={(e) => onSelectGym(e.target.value)}
-                    className="appearance-none bg-transparent text-xs font-semibold text-white pr-5 focus:outline-none cursor-pointer"
-                  >
-                    {gyms.map((g) => (
-                      <option key={g.id} value={g.id} className="bg-[#0b1418] text-white">
-                        {g.gymName} ({g.ownerName}) — {g.status}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-                </div>
-              )}
 
               {onLogout ? (
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0b1418] border border-slate-800/90 text-xs font-semibold text-rose-400 hover:text-rose-300 hover:border-rose-500/40 transition-colors"
-                  title="Sign out to OTP login"
+                  aria-label="Logout"
+                  className="sm:hidden p-2 rounded-xl bg-[#0b1418] border border-slate-800/90 text-rose-400 hover:text-rose-300 flex-shrink-0"
+                  title="Sign out"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Logout</span>
+                  <LogOut className="w-4 h-4" />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={onOpenLogin}
-                  className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0b1418] border border-slate-800/90 text-xs font-semibold text-slate-400 hover:text-cyan-300 transition-colors"
-                  title="Open Gym Owner OTP Login"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>OTP Login</span>
-                </button>
+                onOpenLogin && (
+                  <button
+                    type="button"
+                    onClick={onOpenLogin}
+                    aria-label="OTP Login"
+                    className="sm:hidden p-2 rounded-xl bg-[#0b1418] border border-slate-800/90 text-slate-300 hover:text-cyan-300 flex-shrink-0"
+                    title="Open Gym Owner OTP Login"
+                  >
+                    <Lock className="w-4 h-4" />
+                  </button>
+                )
               )}
             </div>
+
+            {/* Right: Portal Switcher + Tenant Switcher (Admin mode only) or Logout (Gym Owner mode) */}
+            {(allowPortalSwitch || onLogout || onOpenLogin) && (
+              <div
+                className={`items-center gap-2 flex-wrap ${
+                  allowPortalSwitch ? 'flex' : 'hidden sm:flex'
+                }`}
+              >
+                {allowPortalSwitch && (
+                  <div className="flex items-center bg-[#0b1418] p-1 rounded-xl border border-slate-800/90 text-xs max-w-full">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRole('superadmin');
+                        setSearchQuery('');
+                      }}
+                      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold transition-all whitespace-nowrap ${
+                        activeRole === 'superadmin'
+                          ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                          : 'text-slate-400 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      <Crown className="w-3.5 h-3.5" />
+                      Super Admin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRole('gym');
+                        setSearchQuery('');
+                      }}
+                      className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold transition-all whitespace-nowrap ${
+                        activeRole === 'gym'
+                          ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                          : 'text-slate-400 hover:text-white border border-transparent'
+                      }`}
+                    >
+                      <Dumbbell className="w-3.5 h-3.5" />
+                      Gym Owner
+                    </button>
+                  </div>
+                )}
+
+                {allowPortalSwitch && activeRole === 'gym' && activeGym && (
+                  <div className="relative bg-[#0b1418] border border-slate-800/90 rounded-xl px-3 py-1.5 flex items-center gap-2 min-w-0 max-w-full sm:max-w-[260px]">
+                    <span
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                        activeGym.status === 'ACTIVE' ? 'bg-cyan-400' : 'bg-rose-400'
+                      }`}
+                    ></span>
+                    <select
+                      aria-label="Switch Gym Owner Account"
+                      value={activeGym.id}
+                      onChange={(e) => onSelectGym(e.target.value)}
+                      className="appearance-none bg-transparent text-xs font-semibold text-white pr-5 focus:outline-none cursor-pointer truncate w-full min-w-0"
+                    >
+                      {gyms.map((g) => (
+                        <option key={g.id} value={g.id} className="bg-[#0b1418] text-white">
+                          {g.gymName} ({g.ownerName}) — {g.status}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
+                  </div>
+                )}
+
+                {onLogout ? (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0b1418] border border-slate-800/90 text-xs font-semibold text-rose-400 hover:text-rose-300 hover:border-rose-500/40 transition-colors"
+                    title="Sign out to OTP login"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Logout</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenLogin}
+                    className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0b1418] border border-slate-800/90 text-xs font-semibold text-slate-400 hover:text-cyan-300 transition-colors"
+                    title="Open Gym Owner OTP Login"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>OTP Login</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 p-3.5 sm:p-5 lg:p-8 max-w-7xl w-full mx-auto min-w-0">{children}</main>
       </div>
     </div>
   );

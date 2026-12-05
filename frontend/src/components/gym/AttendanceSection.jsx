@@ -661,13 +661,13 @@ export default function AttendanceSection({
   return (
     <div className="space-y-5">
       {/* Top Row: Owner's Printable Mobile QR Card + Desk Tools */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 glass-card rounded-2xl p-6 flex flex-col sm:flex-row items-center gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="lg:col-span-7 glass-card rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center gap-5 sm:gap-6">
           <div className="bg-white p-3 rounded-2xl shadow-lg flex-shrink-0">
             {qrDataUrl ? (
-              <img src={qrDataUrl} alt="Gym Attendance QR Code" className="w-40 h-40" />
+              <img src={qrDataUrl} alt="Gym Attendance QR Code" className="w-36 h-36 sm:w-40 sm:h-40" />
             ) : (
-              <div className="w-40 h-40 flex items-center justify-center text-xs text-slate-500 text-center px-2">
+              <div className="w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center text-xs text-slate-500 text-center px-2">
                 {dbConnected ? 'Generating QR...' : 'Connect backend for live QR'}
               </div>
             )}
@@ -760,7 +760,7 @@ export default function AttendanceSection({
         </div>
 
         {/* Right: Quick Desk Check-In + Summary */}
-        <div className="lg:col-span-5 glass-card rounded-2xl p-6 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 glass-card rounded-2xl p-4 sm:p-6 flex flex-col justify-between gap-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-center">
             <button
               type="button"
@@ -956,7 +956,7 @@ export default function AttendanceSection({
 
       {/* Peak Hour Heatmap / Rush Chart (Monthly Calendar Distribution) */}
       {hourlyStats.length > 0 && (
-        <div className="glass-card rounded-2xl p-5 space-y-3">
+        <div className="glass-card rounded-2xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-cyan-500/15 text-cyan-300 flex items-center justify-center flex-shrink-0">
@@ -1030,7 +1030,7 @@ export default function AttendanceSection({
 
       {/* Saved Attendance Register Table */}
       <div className="glass-card rounded-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-col sm:flex-row sm:items-center gap-3">
             <div>
               <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
@@ -1135,19 +1135,19 @@ export default function AttendanceSection({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="relative">
+            <div className="relative w-full sm:w-44">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Search name or #roll"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                className="bg-[#060b0e] border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-44"
+                className="bg-[#060b0e] border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-full"
               />
             </div>
 
             {(viewMode === 'logs' || viewMode === 'out') && (
-              <div className="flex items-center gap-1.5 bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-1 text-xs">
+              <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-[#060b0e] border border-slate-800 rounded-xl px-2.5 py-1 text-xs w-full sm:w-auto">
                 <Calendar className="w-3.5 h-3.5 text-emerald-400" />
                 <input
                   type="date"
@@ -1255,8 +1255,72 @@ export default function AttendanceSection({
               All filtered active members have checked in today!
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <>
+              <div className="md:hidden divide-y divide-slate-800/70">
+                {activeNotMarkedMembers.map((m) => {
+                  const daysMissing = m.daysSinceLastAttendance ?? m.attendanceSummary?.daysSinceLastAttendance ?? 0;
+                  const isSevenPlus = daysMissing >= 7;
+                  const waCheckInUrl = buildAbsentFollowUpUrl(
+                    m,
+                    gymProfile?.gymName || 'GymCentric',
+                    daysMissing
+                  );
+                  return (
+                    <div
+                      key={m.id}
+                      onClick={() => onSelectMember?.(m)}
+                      className="p-4 space-y-2.5 text-xs hover:bg-amber-500/[0.04] cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <MemberAvatar member={m} className="w-9 h-9 rounded-xl border border-slate-700 flex-shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                              <span className="truncate">{m.name}</span>
+                              <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">
+                                #{m.rollNo}
+                              </span>
+                              {isSevenPlus && (
+                                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/35 text-rose-300 font-extrabold">
+                                  <AlertTriangle className="w-2.5 h-2.5" /> {daysMissing}d Absent
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-slate-500">{m.phone} • {m.shift}</p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between flex-wrap gap-2 text-[11px] text-slate-400 bg-[#060b0e] p-2.5 rounded-xl border border-slate-800/80">
+                        <span>{m.planName} ({m.daysLeft}d left)</span>
+                        <span>Last: {m.attendanceSummary?.lastCheckInDate || m.lastInteractionDate || '--'}</span>
+                      </div>
+                      <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                        {isSevenPlus && waCheckInUrl && (
+                          <a
+                            href={waCheckInUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 font-bold text-[11px]"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> Check-In
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleQuickMarkAbsentMember(m)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#060b0e] font-extrabold text-[11px]"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          Mark Present
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
                 <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
                   <tr>
                     <th className="py-3 px-6">Member</th>
@@ -1349,7 +1413,8 @@ export default function AttendanceSection({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )
         ) : viewMode === 'monthly' ? (
           filteredMonthlyMembers.length === 0 ? (
@@ -1357,8 +1422,69 @@ export default function AttendanceSection({
               No members match this filter.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+            <>
+              <div className="md:hidden divide-y divide-slate-800/70">
+                {filteredMonthlyMembers.map((m) => {
+                  const summary = m.attendanceSummary;
+                  const daysCame = summary?.daysAttendedInMonth || 0;
+                  const cycleDays = summary?.cycleDays || 30;
+                  const pct = Math.min(100, Math.round((daysCame / Math.max(1, cycleDays)) * 100));
+                  return (
+                    <div
+                      key={m.id}
+                      onClick={() => onSelectMember?.(m)}
+                      className="p-4 space-y-2.5 text-xs hover:bg-cyan-500/[0.04] cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <MemberAvatar member={m} className="w-9 h-9 rounded-xl border border-slate-700 flex-shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                              <span className="truncate">{m.name}</span>
+                              <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">
+                                #{m.rollNo}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">{m.planName} • {m.shift}</p>
+                          </div>
+                        </div>
+                        {m.todayCheckedIn ? (
+                          m.todayCheckOutTime ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 flex-shrink-0">
+                              Out {m.todayCheckOutTime}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 flex-shrink-0">
+                              In {m.todayCheckInTime}
+                            </span>
+                          )
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 flex-shrink-0">
+                            Not Marked
+                          </span>
+                        )}
+                      </div>
+
+                      {summary && (
+                        <div className="p-2.5 rounded-xl bg-[#060b0e] border border-slate-800/80 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-extrabold text-emerald-300">
+                            <span>{daysCame} / {cycleDays} Days ({pct}%)</span>
+                            <span className="text-[10px] text-cyan-300 font-semibold">
+                              {summary.cycleStartDate} → {summary.cycleEndDate}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                            <div className="h-full bg-emerald-400 rounded-full" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
                 <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
                   <tr>
                     <th className="py-3 px-6">Member</th>
@@ -1497,7 +1623,8 @@ export default function AttendanceSection({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )
         ) : displayedLogs.length === 0 ? (
           <div className="text-center py-12 px-4 text-xs text-slate-500">
@@ -1510,8 +1637,94 @@ export default function AttendanceSection({
               : 'No attendance records found for this date/filter. Members can scan the QR code above with their phone camera.'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <>
+            <div className="md:hidden divide-y divide-slate-800/70">
+              {displayedLogs.map((log) => {
+                const memberObj = findMemberObj(log);
+                return (
+                  <div
+                    key={log.id}
+                    onClick={() => onSelectMember?.(memberObj)}
+                    className="p-4 space-y-2.5 text-xs hover:bg-cyan-500/[0.04] cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <MemberAvatar member={memberObj} className="w-9 h-9 rounded-xl border border-slate-700 flex-shrink-0" />
+                        <div className="min-w-0">
+                          <p className="font-bold text-white truncate">
+                            {log.memberName}{' '}
+                            <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded ml-1">
+                              #{log.rollNo}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {log.shift} • {log.planName || '-'}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 ${
+                          log.status === 'GRANTED'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-rose-500/20 text-rose-400'
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between flex-wrap gap-2 bg-[#060b0e] p-2.5 rounded-xl border border-slate-800/80">
+                      <div>
+                        <p className="font-bold text-emerald-300 text-[11px]">
+                          In: {log.timeLabel}
+                          {log.checkOutTimeLabel ? (
+                            <span className="text-cyan-300"> → Out: {log.checkOutTimeLabel}</span>
+                          ) : log.status === 'GRANTED' && log.dateKey === todayDateKey ? (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-extrabold">
+                              IN GYM
+                            </span>
+                          ) : log.status === 'GRANTED' ? (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] font-extrabold">
+                              Out: Null
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {log.dateKey} •{' '}
+                          {log.source === 'MOBILE_QR' ? 'Mobile QR' : log.source === 'MANUAL' ? 'Manual' : 'Desk Scan'}
+                          {log.durationLabel ? ` • ${log.durationLabel}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        {log.status === 'GRANTED' && !log.checkOutTimeLabel && onCheckOutAttendance && (
+                          <button
+                            type="button"
+                            onClick={() => openManualCheckOutModal(log, memberObj)}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-[10px] font-bold inline-flex items-center gap-1"
+                          >
+                            <LogOut className="w-3 h-3" /> Out
+                          </button>
+                        )}
+                        {log.status === 'GRANTED' && onRemoveAttendance && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveAttendance(log, memberObj)}
+                            className="p-1.5 rounded-lg bg-[#0b1418] border border-slate-800 text-slate-400 hover:text-rose-300"
+                            title="Remove attendance"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
                 <tr>
                   <th className="py-3 px-6">Member</th>
@@ -1635,22 +1848,23 @@ export default function AttendanceSection({
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
       {/* Reception Desk Kiosk Mode Overlay */}
       {isKioskOpen && (
-        <div className="fixed inset-0 z-50 bg-[#060b0e] text-slate-100 flex flex-col p-4 sm:p-6 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-[#060b0e] text-slate-100 flex flex-col p-3.5 sm:p-6 overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center flex-shrink-0">
                 <QrCode className="w-5 h-5" />
               </div>
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-400">
                   Reception Desk Kiosk Mode • Auto-Sync Every 5s
                 </p>
-                <h2 className="text-lg font-extrabold text-white">{gymProfile?.gymName} Check-In</h2>
+                <h2 className="text-base sm:text-lg font-extrabold text-white">{gymProfile?.gymName} Check-In</h2>
               </div>
             </div>
 
@@ -1691,12 +1905,12 @@ export default function AttendanceSection({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6 flex-1">
             {/* Left: Large Scannable Entrance QR + Roll No. Entry */}
-            <div className="lg:col-span-5 glass-card rounded-3xl p-6 flex flex-col items-center justify-center text-center space-y-5">
-              <div className="bg-white p-4 rounded-3xl shadow-2xl">
+            <div className="lg:col-span-5 glass-card rounded-3xl p-4 sm:p-6 flex flex-col items-center justify-center text-center space-y-5">
+              <div className="bg-white p-3 sm:p-4 rounded-3xl shadow-2xl">
                 {qrDataUrl ? (
-                  <img src={qrDataUrl} alt="Kiosk Attendance QR" className="w-56 h-56 sm:w-64 sm:h-64" />
+                  <img src={qrDataUrl} alt="Kiosk Attendance QR" className="w-48 h-48 sm:w-64 sm:h-64" />
                 ) : (
-                  <div className="w-56 h-56 flex items-center justify-center text-slate-500 text-xs">
+                  <div className="w-48 h-48 sm:w-64 sm:h-64 flex items-center justify-center text-slate-500 text-xs">
                     Generating Entrance QR...
                   </div>
                 )}
@@ -1742,7 +1956,7 @@ export default function AttendanceSection({
             </div>
 
             {/* Right: Live Recent Arrivals Feed */}
-            <div className="lg:col-span-7 glass-card rounded-3xl p-6 flex flex-col">
+            <div className="lg:col-span-7 glass-card rounded-3xl p-4 sm:p-6 flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-cyan-400">Live Desk Feed</p>
@@ -1800,7 +2014,7 @@ export default function AttendanceSection({
                     return (
                       <div
                         key={log.id}
-                        className={`py-3.5 px-3 rounded-xl flex items-center justify-between gap-3 ${
+                        className={`py-3.5 px-3 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 ${
                           idx === 0 ? 'bg-emerald-500/[0.06]' : ''
                         }`}
                       >
@@ -1828,7 +2042,7 @@ export default function AttendanceSection({
                           </div>
                         </div>
 
-                        <div className="text-right flex-shrink-0 flex items-center gap-2">
+                        <div className="sm:text-right flex-shrink-0 flex items-center justify-between sm:justify-end gap-2">
                           <div>
                             <span
                               className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
@@ -1881,8 +2095,8 @@ export default function AttendanceSection({
 
       {/* Manual Check-Out Modal for Owners (when member forgets to tap OUT) */}
       {checkOutModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="w-full max-w-sm bg-[#0b1418] border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="w-full max-w-sm bg-[#0b1418] border border-slate-800 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <LogOut className="w-4 h-4 text-cyan-400" />

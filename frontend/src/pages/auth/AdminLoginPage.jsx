@@ -68,12 +68,12 @@ export default function AdminLoginPage({ onAdminLoginSuccess, onGoOwnerPortal })
   const isLocked = lockSeconds > 0;
 
   return (
-    <div className="min-h-screen bg-[#060b0e] text-slate-100 flex flex-col items-center justify-center p-4 relative overflow-hidden font-sans">
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[28rem] h-[28rem] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="min-h-screen bg-[#060b0e] text-slate-100 flex flex-col items-center justify-center p-3.5 sm:p-4 relative overflow-hidden font-sans">
+      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-72 h-72 sm:w-[28rem] sm:h-[28rem] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="w-full max-w-md z-10">
         {/* Brand Header */}
-        <div className="flex flex-col items-center mb-6">
+        <div className="flex flex-col items-center mb-5 sm:mb-6">
           <Logo variant="banner" size="md" />
           <p className="text-[10px] font-bold tracking-[0.2em] text-cyan-400 uppercase mt-3">
             SUPER ADMIN CONTROL
@@ -84,7 +84,7 @@ export default function AdminLoginPage({ onAdminLoginSuccess, onGoOwnerPortal })
         </div>
 
         {/* Password Card */}
-        <div className="bg-[#0b1418] rounded-3xl border border-slate-800/90 p-7 sm:p-8 shadow-2xl space-y-5">
+        <div className="bg-[#0b1418] rounded-3xl border border-slate-800/90 p-5 sm:p-8 shadow-2xl space-y-5">
           <div className="flex items-center gap-3 pb-2 border-b border-slate-800/80">
             <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center flex-shrink-0">
               <ShieldCheck className="w-5 h-5" />

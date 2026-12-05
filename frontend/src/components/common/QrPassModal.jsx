@@ -325,20 +325,20 @@ export default function QrPassModal({ isOpen, onClose, member, gymProfile, showA
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-sm max-h-[92vh] overflow-y-auto shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md">
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-sm max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Pass Top Bar */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-950/50">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex-shrink-0">
           <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
             <QrCode className="w-3.5 h-3.5" /> Digital Membership Pass
           </span>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-slate-400 hover:text-white p-1">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Digital Pass Card Body */}
-        <div className="p-6 text-center">
+        <div className="p-4 sm:p-6 text-center overflow-y-auto flex-1">
           {/* Gym Header */}
           <div className="pb-4 border-b border-slate-800/80">
             <h4 className="text-base font-extrabold text-white uppercase tracking-wider">{gymName}</h4>

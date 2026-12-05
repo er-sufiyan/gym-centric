@@ -38,40 +38,40 @@ export default function UpgradePlanModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div>
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-emerald-400">
               10-Day Free Trial Included for New Gyms • Flexible Upgrades
             </p>
-            <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+            <h3 className="text-sm sm:text-lg font-extrabold text-white mt-0.5">
               Upgrade {gymProfile?.gymName || 'Your Gym'} — Unlock Full Automation
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60"
+            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60 flex-shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1">
           {/* Duration Switcher */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-slate-300">
               Current Plan: <strong className="text-cyan-300">{currentPlan}</strong> • Choose a billing cycle to compare savings:
             </p>
-            <div className="inline-flex bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs font-bold flex-wrap">
+            <div className="grid grid-cols-2 sm:inline-flex gap-1 bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs font-bold w-full sm:w-auto">
               {PAID_DURATIONS.map((d) => (
                 <button
                   key={d.id}
                   type="button"
                   onClick={() => setDuration(d.id)}
-                  className={`px-3 py-1.5 rounded-lg transition-all ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all text-center ${
                     duration === d.id
                       ? 'bg-cyan-400 text-[#060b0e] font-extrabold'
                       : 'text-slate-400 hover:text-white'

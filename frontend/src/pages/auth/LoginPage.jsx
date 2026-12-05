@@ -258,12 +258,12 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#060b0e] text-slate-100 flex flex-col items-center justify-center p-4 relative overflow-hidden font-sans">
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[28rem] h-[28rem] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="min-h-screen bg-[#060b0e] text-slate-100 flex flex-col items-center justify-center p-3.5 sm:p-4 relative overflow-x-hidden font-sans">
+      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-72 h-72 sm:w-[28rem] sm:h-[28rem] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className={`w-full ${mode === 'REGISTER' && step === 'IDENTIFIER' ? 'max-w-xl' : 'max-w-md'} z-10 transition-all`}>
         {/* Brand Header */}
-        <div className="flex flex-col items-center mb-6">
+        <div className="flex flex-col items-center mb-5 sm:mb-6">
           <Logo variant="banner" size="md" />
           <p className="text-[10px] font-bold tracking-[0.2em] text-cyan-400 uppercase mt-3">
             GYM OWNER PORTAL
@@ -274,7 +274,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
         </div>
 
         {/* Auth Card */}
-        <div className="bg-[#0b1418] rounded-3xl border border-slate-800/90 p-7 sm:p-8 shadow-2xl">
+        <div className="bg-[#0b1418] rounded-3xl border border-slate-800/90 p-5 sm:p-8 shadow-2xl">
           {step === 'IDENTIFIER' && (
             <div className="flex bg-[#060b0e] p-1 rounded-2xl border border-slate-800/90 mb-6 text-xs font-bold">
               <button
@@ -369,7 +369,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                   placeholder="• • • • • •"
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g, ''))}
-                  className="w-full bg-[#060b0e] border border-cyan-500/50 rounded-2xl py-3.5 text-center text-2xl font-black tracking-[0.5em] text-white focus:outline-none focus:border-cyan-400 transition-all"
+                  className="w-full bg-[#060b0e] border border-cyan-500/50 rounded-2xl py-3.5 text-center text-xl sm:text-2xl font-black tracking-[0.3em] sm:tracking-[0.5em] text-white focus:outline-none focus:border-cyan-400 transition-all"
                 />
               </div>
 
@@ -524,7 +524,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Mobile Number
@@ -570,7 +570,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                 </div>
 
                 {/* Duration Pills */}
-                <div className="grid grid-cols-5 gap-1 bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-[10px] font-bold">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-[11px] sm:text-[10px] font-bold">
                   {[
                     { id: '10_DAYS', label: '10d Free' },
                     { id: '1_MONTH', label: 'Monthly' },
@@ -582,7 +582,7 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
                       key={d.id}
                       type="button"
                       onClick={() => setRegDuration(d.id)}
-                      className={`py-1.5 px-1 rounded-lg transition-all truncate ${
+                      className={`py-1.5 px-1.5 rounded-lg transition-all text-center ${
                         regDuration === d.id
                           ? d.id === '10_DAYS'
                             ? 'bg-emerald-500 text-[#060b0e] font-extrabold'

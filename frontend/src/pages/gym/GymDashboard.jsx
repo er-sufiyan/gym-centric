@@ -1596,13 +1596,199 @@ export default function GymDashboard({
   );
 
   const renderMemberRows = (list) => (
-    <div className="overflow-x-auto">
+    <div>
       {list.length === 0 ? (
         <div className="text-center py-12 px-4 text-xs text-slate-500">
           No members match your current filter.
         </div>
       ) : (
-        <table className="w-full text-left text-xs">
+        <>
+          {/* Mobile Card Layout */}
+          <div className="md:hidden divide-y divide-slate-800/70">
+            {list.map((member) => {
+              const reminderInfo = getMemberExpiryReminder(member, gymProfile?.gymName || 'GymCentric');
+              const latestPayment = payments.find(
+                (p) =>
+                  (p.memberId && p.memberId === member.id) ||
+                  (p.rollNo === member.rollNo && p.memberName === member.name)
+              );
+
+              return (
+                <div
+                  key={member.id}
+                  onClick={() => setSelectedDetailMember(member)}
+                  className="p-4 space-y-3 hover:bg-cyan-500/[0.03] active:bg-cyan-500/[0.06] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <MemberAvatar
+                        member={member}
+                        className="w-10 h-10 rounded-xl border border-slate-700 shadow flex-shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-white text-sm flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate">{member.name}</span>
+                          <span className="text-[10px] font-bold bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded flex-shrink-0">
+                            #{member.rollNo}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">{member.phone}</p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold flex-shrink-0 ${
+                        member.status === 'ACTIVE'
+                          ? 'bg-cyan-500/15 text-cyan-300'
+                          : member.status === 'INACTIVE'
+                          ? 'bg-slate-700/40 text-slate-300 border border-slate-600/40'
+                          : 'bg-rose-500/20 text-rose-400'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          member.status === 'ACTIVE'
+                            ? 'bg-cyan-400'
+                            : member.status === 'INACTIVE'
+                            ? 'bg-slate-400'
+                            : 'bg-rose-400'
+                        }`}
+                      ></span>
+                      {member.status === 'INACTIVE' ? 'PAUSED' : member.status}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-[#060b0e] border border-slate-800/80 text-xs">
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-slate-500 uppercase font-bold">Plan &amp; Expiry</p>
+                      <p className="font-semibold text-white truncate mt-0.5">{member.planName}</p>
+                      <p
+                        className={`text-[10px] font-medium mt-0.5 ${
+                          member.daysLeft <= 0
+                            ? 'text-rose-400 font-bold'
+                            : member.daysLeft <= 3
+                            ? 'text-amber-400 font-bold'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {member.expiryDate} ({member.daysLeft > 0 ? `${member.daysLeft}d left` : 'Expired'})
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-500 uppercase font-bold">Shift Slot</p>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-200 mt-1">
+                        <Clock className="w-3 h-3 text-cyan-400" />
+                        {member.shift}
+                      </span>
+                    </div>
+                  </div>
+
+                  {(isLeastInteractMember(member) || reminderInfo) && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {isLeastInteractMember(member) && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          Least Interact
+                        </span>
+                      )}
+                      {reminderInfo &&
+                        (reminderInfo.alreadySent ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Reminder Sent{member.lastReminderSentAt ? ` (${member.lastReminderSentAt})` : ''}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                            <BellRing className="w-3 h-3" />
+                            Reminder Not Sent
+                          </span>
+                        ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1.5 flex-wrap pt-1" onClick={(e) => e.stopPropagation()}>
+                    {isProPlan && reminderInfo?.waUrl && (
+                      <a
+                        href={reminderInfo.waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleMarkReminderSent(member, reminderInfo.milestone)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors inline-flex items-center gap-1 ${
+                          reminderInfo.alreadySent
+                            ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-emerald-500 text-[#060b0e] font-extrabold'
+                        }`}
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        {reminderInfo.alreadySent ? `Sent (${reminderInfo.milestone})` : `Remind (${reminderInfo.badge})`}
+                      </a>
+                    )}
+
+                    {latestPayment && (
+                      <button
+                        type="button"
+                        onClick={() => openMemberReceipt(latestPayment, member)}
+                        className="px-2.5 py-1.5 bg-[#060b0e] border border-slate-800 text-emerald-300 rounded-lg text-[11px] font-bold flex items-center gap-1"
+                      >
+                        <Receipt className="w-3.5 h-3.5" /> Receipt
+                      </button>
+                    )}
+
+                    {isProPlan && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPassMember(member)}
+                        className="px-2.5 py-1.5 bg-[#060b0e] text-cyan-300 rounded-lg text-[11px] font-bold flex items-center gap-1 border border-slate-800"
+                      >
+                        <QrCode className="w-3.5 h-3.5" /> Pass
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openPayForMember(member)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold ${
+                        member.status === 'EXPIRED'
+                          ? 'bg-cyan-400 text-[#060b0e] font-extrabold'
+                          : 'bg-cyan-500/10 text-cyan-300'
+                      }`}
+                    >
+                      {member.status === 'EXPIRED' ? 'Renew Now' : 'Renew'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleMemberStatus(member.id)}
+                      className="px-2 py-1.5 bg-[#060b0e] border border-slate-800 text-slate-400 hover:text-white rounded-lg text-[10px] font-semibold"
+                    >
+                      {member.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openEditMember(member)}
+                      className="p-1.5 bg-[#060b0e] border border-slate-800 text-slate-300 rounded-lg"
+                      title="Edit Member Details"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setMemberToRemove(member)}
+                      className="p-1.5 bg-rose-500/10 text-rose-400 rounded-lg"
+                      title="Move Member to 30-Day Trash"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table Layout */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs">
           <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
             <tr>
               <th className="py-3 px-6">Member Details</th>
@@ -1825,13 +2011,15 @@ export default function GymDashboard({
             ))}
           </tbody>
         </table>
+          </div>
+        </>
       )}
     </div>
   );
 
   const renderTrashSection = () => (
     <div>
-      <div className="px-6 py-3 bg-amber-500/5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+      <div className="px-4 sm:px-6 py-3 bg-amber-500/5 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
         <span>
           Members in Trash are hidden from your directory &amp; QR check-in. They are{' '}
           <strong className="text-white">automatically and permanently deleted</strong> from this site and database after{' '}
@@ -1843,8 +2031,56 @@ export default function GymDashboard({
           Trash is empty. Deleted members stay here for 30 days before permanent deletion.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <>
+          <div className="md:hidden divide-y divide-slate-800/70">
+            {visibleTrashedMembers.map((tm) => (
+              <div key={tm.id} className="p-4 space-y-3 text-xs">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <MemberAvatar member={tm} className="w-9 h-9 rounded-xl border border-slate-700 opacity-75 flex-shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-bold text-white truncate">
+                        {tm.name}{' '}
+                        <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded ml-1">
+                          #{tm.rollNo}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-400">{tm.phone}</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 flex-shrink-0">
+                    {tm.trashDaysLeft}d left
+                  </span>
+                </div>
+                <div className="flex items-center justify-between flex-wrap gap-2 text-[11px] text-slate-400">
+                  <span>{tm.planName} • {tm.shift}</span>
+                  <span>Deleted: {tm.deletedAt || '--'}</span>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={restoringMemberId === tm.id}
+                    onClick={() => handleRestoreMember(tm)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-bold text-[11px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {restoringMemberId === tm.id ? 'Restoring...' : 'Restore'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMemberToPermanentlyDelete(tm)}
+                    className="flex-1 py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-bold text-[11px] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Forever
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-[#060b0e]/70 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800/80">
               <tr>
                 <th className="py-3 px-6">Member Details</th>
@@ -1915,7 +2151,8 @@ export default function GymDashboard({
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );
@@ -1949,14 +2186,14 @@ export default function GymDashboard({
       {gymProfile?.status === 'BLOCKED' ||
       gymProfile?.isSubscriptionActive === false ||
       (gymProfile?.daysLeft !== undefined && Number(gymProfile.daysLeft) <= 0) ? (
-        <div className="max-w-xl mx-auto my-12 glass-card rounded-3xl border border-rose-500/30 p-8 text-center space-y-4">
+        <div className="max-w-xl mx-auto my-6 sm:my-12 glass-card rounded-3xl border border-rose-500/30 p-5 sm:p-8 text-center space-y-4">
           <div className="w-16 h-16 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-8 h-8" />
           </div>
           <span className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold bg-rose-500/20 text-rose-400 uppercase tracking-wider">
             {gymProfile?.status === 'BLOCKED' ? 'Subscription / Payment Issue' : 'SaaS Subscription Expired'}
           </span>
-          <h2 className="text-2xl font-extrabold text-white">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-white">
             {gymProfile.gymName} {gymProfile?.status === 'BLOCKED' ? 'Access Suspended' : 'Subscription Expired'}
           </h2>
           <p className="text-xs text-slate-400 leading-relaxed">
@@ -1964,7 +2201,7 @@ export default function GymDashboard({
             currently paused due to a <strong className="text-rose-400">pending subscription payment or billing issue</strong>.
             Member check-ins, plan edits, and fee logging are disabled until renewal is confirmed.
           </p>
-          <div className="bg-[#060b0e] rounded-2xl border border-slate-800 p-4 text-xs text-slate-300 flex items-center justify-between">
+          <div className="bg-[#060b0e] rounded-2xl border border-slate-800 p-4 text-xs text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span>
               SaaS Plan: <strong>{gymProfile.saasPlan}</strong>
             </span>
@@ -2017,14 +2254,14 @@ export default function GymDashboard({
           </div>
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-5 sm:space-y-6">
           {toastMessage && (
-            <div className="fixed top-4 right-4 z-[70] max-w-md flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#0b1418] border border-cyan-500/50 text-cyan-300 text-xs font-semibold shadow-2xl shadow-cyan-500/20">
-              <div className="flex items-center gap-2">
+            <div className="fixed top-4 left-3 right-3 sm:left-auto sm:right-4 z-[70] sm:max-w-md flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#0b1418] border border-cyan-500/50 text-cyan-300 text-xs font-semibold shadow-2xl shadow-cyan-500/20">
+              <div className="flex items-center gap-2 min-w-0">
                 <CheckCircle2 className="w-4 h-4 text-cyan-400 flex-shrink-0" />
-                <span>{toastMessage}</span>
+                <span className="break-words">{toastMessage}</span>
               </div>
-              <button onClick={() => setToastMessage('')} className="text-cyan-400 hover:text-white">
+              <button onClick={() => setToastMessage('')} className="text-cyan-400 hover:text-white flex-shrink-0">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -2032,11 +2269,11 @@ export default function GymDashboard({
 
           {/* Hero Welcome Header */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-cyan-400">
                 Your Gym Workspace
               </p>
-              <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight mt-1">
+              <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-white tracking-tight mt-1">
                 Welcome back, {gymProfile?.ownerName?.split(' ')[0] || 'Owner'}
               </h1>
               <p className="text-xs text-slate-400 mt-1">
@@ -2336,7 +2573,7 @@ export default function GymDashboard({
 
               {/* Active Members Snapshot */}
               <div className="glass-card rounded-2xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
                       Active Roster Only
@@ -2346,7 +2583,7 @@ export default function GymDashboard({
                     </h3>
                   </div>
 
-                  <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs">
+                  <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs self-start sm:self-auto">
                     {['ALL', 'MORNING', 'EVENING'].map((sh) => (
                       <button
                         key={sh}
@@ -2370,7 +2607,7 @@ export default function GymDashboard({
           {/* MEMBERS TAB (ACTIVE, EXPIRED & RENEW) */}
           {activeTab === 'members' && (
             <div className="glass-card rounded-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
                     Member Directory
@@ -2385,7 +2622,7 @@ export default function GymDashboard({
 
                 <div className="flex items-center gap-2.5 flex-wrap">
                   {/* Status Filter: All / Active / Paused / Expired / Least Interact / Trash */}
-                  <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs flex-wrap">
+                  <div className="flex items-center bg-[#060b0e] p-1 rounded-xl border border-slate-800 text-xs flex-wrap gap-0.5">
                     {[
                       { id: 'ALL', label: `All (${members.length})` },
                       { id: 'ACTIVE', label: `Active (${activeMembers.length})` },
@@ -2469,8 +2706,8 @@ export default function GymDashboard({
 
           {/* GYM PLANS TAB */}
           {activeTab === 'plans' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7 glass-card rounded-2xl p-6 space-y-3">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+              <div className="lg:col-span-7 glass-card rounded-2xl p-4 sm:p-6 space-y-3">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-800/80">
                   <div>
                     <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
@@ -2557,7 +2794,7 @@ export default function GymDashboard({
                 </div>
               </div>
 
-              <div className="lg:col-span-5 glass-card rounded-2xl p-6">
+              <div className="lg:col-span-5 glass-card rounded-2xl p-4 sm:p-6">
                 <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">Add Plan</p>
                 <h3 className="text-sm font-bold text-white mt-0.5 mb-4">Create New Membership Plan</h3>
                 <form onSubmit={handleCreatePlan} className="space-y-3.5">
@@ -2619,8 +2856,8 @@ export default function GymDashboard({
 
           {/* FEE LEDGER TAB (1-MONTH SECTION) */}
           {activeTab === 'payments' && (
-            <div className="glass-card rounded-2xl p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800/80">
+            <div className="glass-card rounded-2xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
                 <div>
                   <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-cyan-400">
                     Gym Owner Billing • 1-Month History
@@ -2732,7 +2969,7 @@ export default function GymDashboard({
                         </span>
                         {p.planName && <span className="text-slate-400 text-[11px] ml-2">({p.planName})</span>}
                       </div>
-                      <div className="flex items-center gap-3 self-end sm:self-center">
+                      <div className="flex items-center gap-2.5 sm:gap-3 self-start sm:self-center flex-wrap">
                         <span className="text-slate-400 text-[11px]">{p.date}</span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300">
                           {p.mode}
@@ -2757,7 +2994,7 @@ export default function GymDashboard({
           {/* TRASH TAB (30-DAY RECYCLE BIN) */}
           {activeTab === 'trash' && (
             <div className="glass-card rounded-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="px-4 sm:px-6 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-rose-400">
                     30-Day Recycle Bin
@@ -2791,8 +3028,8 @@ export default function GymDashboard({
 
       {/* Modals */}
       {isPaymentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white">Record Member Fee Payment</h3>
               <button onClick={() => setIsPaymentModalOpen(false)} className="text-slate-400 hover:text-white">
@@ -2957,8 +3194,8 @@ export default function GymDashboard({
       )}
 
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white">Register Member ({gymProfile?.gymName})</h3>
               <button
@@ -3041,7 +3278,7 @@ export default function GymDashboard({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Shift Slot
@@ -3096,7 +3333,7 @@ export default function GymDashboard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
                     Validity / Days Left
@@ -3378,8 +3615,8 @@ export default function GymDashboard({
       />
 
       {editingMember && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+          <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto shadow-2xl p-4 sm:p-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-white">
                 Edit Member #{editingMember.rollNo}

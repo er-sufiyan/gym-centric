@@ -135,25 +135,25 @@ export default function MemberDetailModal({
   const isMorning = member.shift === 'MORNING';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div>
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-cyan-400">Member Profile</p>
-            <h3 className="text-base font-bold text-white mt-0.5">Full Admission &amp; 1-Year Payment Details</h3>
+            <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 truncate">Full Admission &amp; 1-Year Payment Details</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60"
+            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60 flex-shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-5 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto">
           {/* Identity Card */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[#060b0e] border border-slate-800/90">
             <div className="flex items-center gap-3.5">
@@ -609,7 +609,7 @@ export default function MemberDetailModal({
                                   {mo.history.map((h) => (
                                     <div
                                       key={h.id}
-                                      className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                                      className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]"
                                     >
                                       <div className="flex items-center gap-2">
                                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -685,12 +685,12 @@ export default function MemberDetailModal({
                 </div>
               ) : (
                 lastYearPayments.map((p) => (
-                  <div key={p.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                  <div key={p.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div>
                       <p className="font-semibold text-white">{p.planName || 'Membership Fee'}</p>
                       <p className="text-[11px] text-slate-500">{p.date}</p>
                     </div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
                       <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold">
                         {p.mode}
                       </span>
@@ -714,7 +714,7 @@ export default function MemberDetailModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-800/80 bg-[#081014] flex flex-wrap items-center gap-2.5">
+        <div className="px-4 sm:px-6 py-4 border-t border-slate-800/80 bg-[#081014] flex flex-wrap items-center gap-2.5 flex-shrink-0">
           {onOpenPass && (
             <button
               type="button"
@@ -722,7 +722,7 @@ export default function MemberDetailModal({
                 onClose();
                 onOpenPass(member);
               }}
-              className="flex-1 py-2.5 px-3 bg-[#060b0e] hover:bg-slate-900 border border-slate-700 text-cyan-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
+              className="flex-1 min-w-[140px] py-2.5 px-3 bg-[#060b0e] hover:bg-slate-900 border border-slate-700 text-cyan-300 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
             >
               <QrCode className="w-4 h-4" /> Digital QR Pass
             </button>
@@ -734,7 +734,7 @@ export default function MemberDetailModal({
               onClose();
               onRenew(member);
             }}
-            className="flex-1 py-2.5 px-3 bg-cyan-400 hover:bg-cyan-300 text-[#060b0e] font-extrabold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
+            className="flex-1 min-w-[150px] py-2.5 px-3 bg-cyan-400 hover:bg-cyan-300 text-[#060b0e] font-extrabold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
           >
             <RefreshCw className="w-4 h-4" /> {member.status === 'EXPIRED' ? 'Renew Now' : 'Renew Membership'}
           </button>

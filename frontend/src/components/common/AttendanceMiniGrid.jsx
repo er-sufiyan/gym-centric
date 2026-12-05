@@ -68,7 +68,7 @@ export default function AttendanceMiniGrid({
   return (
     <div className="space-y-1.5">
       <div
-        className={`grid grid-cols-10 ${compact ? 'gap-1' : 'gap-1.5'}`}
+        className={`grid grid-cols-5 sm:grid-cols-10 ${compact ? 'gap-1' : 'gap-1.5'}`}
         role="grid"
         aria-label="Plan month attendance grid"
       >

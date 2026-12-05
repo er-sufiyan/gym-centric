@@ -43,29 +43,29 @@ export default function GymOwnerDetailModal({
   const totalPaid = yearlyHistory.totalAmount;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div>
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-cyan-400">
               Gym Tenant &amp; Owner Profile
             </p>
-            <h3 className="text-base font-bold text-white mt-0.5">
+            <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 truncate">
               Full Details, Address &amp; Active SaaS Plan
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60"
+            className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800/60 flex-shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-5 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto flex-1">
           {/* Gym & Owner Identity Card */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[#060b0e] border border-slate-800/90">
             <div className="flex items-center gap-3.5">
@@ -185,14 +185,14 @@ export default function GymOwnerDetailModal({
                 </div>
               ) : (
                 gymPayments.map((p) => (
-                  <div key={p.id} className="px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                  <div key={p.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div>
                       <p className="font-semibold text-white">
                         #{p.invoiceNo || 'INV'} • {p.notes}
                       </p>
                       <p className="text-[11px] text-slate-500">{p.date}</p>
                     </div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
                       <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] font-bold">
                         {p.mode}
                       </span>
@@ -213,7 +213,7 @@ export default function GymOwnerDetailModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-slate-800/80 bg-[#081014] flex flex-wrap items-center gap-2.5">
+        <div className="px-4 sm:px-6 py-4 border-t border-slate-800/80 bg-[#081014] flex flex-wrap items-center gap-2.5 flex-shrink-0">
           <button
             type="button"
             onClick={() => {

@@ -57,31 +57,31 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md">
+      <div className="bg-[#0b1418] border border-slate-800 rounded-3xl w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-[#081014]">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-cyan-400" />
-            <h3 className="text-sm font-bold text-white">Renew / Update Gym Subscription</h3>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-[#081014] flex-shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="w-5 h-5 text-cyan-400 flex-shrink-0" />
+            <h3 className="text-sm font-bold text-white truncate">Renew / Update Gym Subscription</h3>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-slate-400 hover:text-white flex-shrink-0 p-1">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-4">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1">
           {/* Gym info */}
-          <div className="bg-[#060b0e] p-3.5 rounded-xl border border-slate-800 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-bold text-white">{gym.gymName}</p>
-              <p className="text-[11px] text-slate-400">
+          <div className="bg-[#060b0e] p-3.5 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-white truncate">{gym.gymName}</p>
+              <p className="text-[11px] text-slate-400 truncate">
                 Owner: {gym.ownerName} ({gym.phone})
               </p>
             </div>
             <span
-              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full flex-shrink-0 ${
                 gym.status === 'ACTIVE' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-rose-500/20 text-rose-400'
               }`}
             >
@@ -94,7 +94,7 @@ export default function PlanModal({ isOpen, onClose, gym, onSave }) {
             <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-2">
               Select SaaS Plan:
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectPlan('BASE')}

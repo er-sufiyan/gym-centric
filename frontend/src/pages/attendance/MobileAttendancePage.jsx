@@ -218,25 +218,25 @@ export default function MobileAttendancePage() {
   const isCurrentlyInGym = Boolean(liveStatus?.isCheckedInNow);
 
   return (
-    <div className="min-h-screen bg-[#060b0e] text-slate-100 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#060b0e] text-slate-100 flex items-center justify-center p-3 sm:p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div className="w-full max-w-md bg-[#0b1418] border border-slate-800 rounded-3xl shadow-2xl overflow-hidden">
         {/* Top Banner */}
-        <div className="px-6 py-5 bg-gradient-to-r from-emerald-500/15 via-cyan-500/10 to-transparent border-b border-slate-800/80 flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center font-extrabold text-sm text-emerald-300 flex-shrink-0">
+        <div className="px-4 py-4 sm:px-6 sm:py-5 bg-gradient-to-r from-emerald-500/15 via-cyan-500/10 to-transparent border-b border-slate-800/80 flex items-center gap-3 sm:gap-3.5">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center font-extrabold text-sm text-emerald-300 flex-shrink-0">
             {gymInfo?.logoInitial || <QrCode className="w-6 h-6" />}
           </div>
           <div className="min-w-0">
             <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-emerald-400">
               Mobile QR Attendance • IN / OUT
             </p>
-            <h1 className="text-lg font-extrabold text-white truncate">
+            <h1 className="text-base sm:text-lg font-extrabold text-white truncate">
               {gymInfo?.gymName || 'GymCentric Check-In'}
             </h1>
-            {gymInfo?.city && <p className="text-[11px] text-slate-400">{gymInfo.city}</p>}
+            {gymInfo?.city && <p className="text-[11px] text-slate-400 truncate">{gymInfo.city}</p>}
           </div>
         </div>
 
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           {isLoadingGym ? (
             <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-xs gap-3">
               <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
@@ -366,39 +366,39 @@ export default function MobileAttendancePage() {
                 );
               })()}
 
-              <div className="p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-[#060b0e] border border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
                   <span className="text-slate-400">Member</span>
-                  <span className="font-extrabold text-white">
+                  <span className="font-extrabold text-white text-right">
                     {checkInResult.member?.name} (#{checkInResult.member?.rollNo})
                   </span>
                 </div>
                 {checkInResult.alreadyVisitedToday && checkInResult.previousSession && (
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
                     <span className="text-rose-300 font-semibold">Today&apos;s Completed Visit</span>
-                    <span className="font-bold text-slate-200">
+                    <span className="font-bold text-slate-200 text-right">
                       In {checkInResult.previousSession.inTimeLabel} → Out{' '}
                       {checkInResult.previousSession.outTimeLabel} (Resets 12:00 AM)
                     </span>
                   </div>
                 )}
                 {checkInResult.timeLabel && !checkInResult.alreadyVisitedToday && (
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
                     <span className="text-slate-400 flex items-center gap-1">
                       <LogIn className="w-3.5 h-3.5 text-emerald-400" /> Check-In Time (IN)
                     </span>
-                    <span className="font-bold text-emerald-300">
+                    <span className="font-bold text-emerald-300 text-right">
                       {checkInResult.timeLabel} • {checkInResult.dateKey}
                     </span>
                   </div>
                 )}
                 {checkInResult.access === 'GRANTED' && (
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
                     <span className="text-slate-400 flex items-center gap-1">
                       <LogOut className="w-3.5 h-3.5 text-cyan-400" /> Check-Out Time (OUT)
                     </span>
                     <span
-                      className={`font-bold ${
+                      className={`font-bold text-right ${
                         checkInResult.checkOutTimeLabel ? 'text-cyan-300' : 'text-amber-300'
                       }`}
                     >
@@ -410,11 +410,11 @@ export default function MobileAttendancePage() {
                     </span>
                   </div>
                 )}
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-x-3 gap-y-0.5">
                   <span className="text-slate-400 flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5 text-cyan-400" /> Plan &amp; Expiry
                   </span>
-                  <span className="font-semibold text-slate-200">
+                  <span className="font-semibold text-slate-200 text-right">
                     {checkInResult.member?.planName} (
                     {checkInResult.member?.daysLeft > 0 ? `${checkInResult.member.daysLeft}d left` : 'Expired'})
                   </span>

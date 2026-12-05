@@ -32,14 +32,14 @@ export default function StatCard({ title, value, subtext, icon: Icon, color = 'c
   const current = colorMap[color] || colorMap.cyan;
 
   return (
-    <div className={`glass-card p-5 rounded-2xl transition-all ${current.border}`}>
+    <div className={`glass-card p-4 sm:p-5 rounded-2xl transition-all ${current.border}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-3xl font-extrabold text-white tracking-tight tabular-nums leading-none">
+          <h3 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight tabular-nums leading-none break-words">
             {value}
           </h3>
-          <p className="text-xs font-medium text-slate-300 mt-2.5">{title}</p>
-          {subtext && <p className="text-[11px] text-slate-500 mt-1">{subtext}</p>}
+          <p className="text-xs font-medium text-slate-300 mt-2 sm:mt-2.5">{title}</p>
+          {subtext && <p className="text-[11px] text-slate-500 mt-1 break-words">{subtext}</p>}
         </div>
         {Icon && (
           <div className={`w-9 h-9 rounded-xl ${current.bg} ${current.text} flex items-center justify-center flex-shrink-0`}>
