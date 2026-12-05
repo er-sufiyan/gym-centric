@@ -255,6 +255,12 @@ export default function GymDashboard({
     [members]
   );
   const inactiveMembers = useMemo(() => members.filter((m) => m.status === 'INACTIVE'), [members]);
+
+  useEffect(() => {
+    if (memberStatusFilter === 'INACTIVE' && inactiveMembers.length === 0) {
+      setMemberStatusFilter('ALL');
+    }
+  }, [memberStatusFilter, inactiveMembers.length]);
   const expiredMembers = useMemo(
     () => members.filter((m) => m.status === 'EXPIRED' || (m.status === 'ACTIVE' && Number(m.daysLeft ?? 0) <= 0)),
     [members]
@@ -925,7 +931,8 @@ export default function GymDashboard({
             planPrice: resolvedPlanPrice,
             planDurationDays: resolvedDurationDays,
             photoUrl: finalPhotoUrl,
-            photoFileId: finalPhotoFileId
+            photoFileId: finalPhotoFileId,
+            receiptNo: previewReceiptNo
           });
           setMembers((prev) => [res.member, ...prev]);
           setPayments((prev) => [res.payment, ...prev]);
@@ -1228,7 +1235,8 @@ export default function GymDashboard({
           amount: Number(snapshotPayForm.amount),
           mode: snapshotPayForm.mode,
           extendDays: Number(snapshotPayForm.extendDays),
-          notes: snapshotPayForm.notes
+          notes: snapshotPayForm.notes,
+          receiptNo: previewReceiptNo
         });
         setPayments((prev) => [res.payment, ...prev]);
         setLedgerEntries((prev) => [res.ledgerEntry || res.payment, ...prev]);
@@ -1440,6 +1448,10 @@ export default function GymDashboard({
     }
 
     setMembers((prev) => prev.filter((m) => m.id !== target.id));
+    if (target.todayCheckedIn) {
+      setAttendanceCount((prev) => (typeof prev === 'number' ? Math.max(0, prev - 1) : prev));
+    }
+    setLastAttendanceScan((prev) => (prev?.member?.id === target.id ? null : prev));
     setPayments((prev) =>
       prev.filter((p) => p.memberId !== target.id && !(p.rollNo === target.rollNo && p.memberName === target.name))
     );
@@ -1931,15 +1943,19 @@ export default function GymDashboard({
       allowPortalSwitch={allowPortalSwitch}
       onLogout={onLogout}
     >
-      {gymProfile?.status === 'BLOCKED' ? (
+      {gymProfile?.status === 'BLOCKED' ||
+      gymProfile?.isSubscriptionActive === false ||
+      (gymProfile?.daysLeft !== undefined && Number(gymProfile.daysLeft) <= 0) ? (
         <div className="max-w-xl mx-auto my-12 glass-card rounded-3xl border border-rose-500/30 p-8 text-center space-y-4">
           <div className="w-16 h-16 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">
             <ShieldAlert className="w-8 h-8" />
           </div>
           <span className="inline-block px-3 py-1 rounded-full text-[11px] font-extrabold bg-rose-500/20 text-rose-400 uppercase tracking-wider">
-            Subscription / Payment Issue
+            {gymProfile?.status === 'BLOCKED' ? 'Subscription / Payment Issue' : 'SaaS Subscription Expired'}
           </span>
-          <h2 className="text-2xl font-extrabold text-white">{gymProfile.gymName} Access Suspended</h2>
+          <h2 className="text-2xl font-extrabold text-white">
+            {gymProfile.gymName} {gymProfile?.status === 'BLOCKED' ? 'Access Suspended' : 'Subscription Expired'}
+          </h2>
           <p className="text-xs text-slate-400 leading-relaxed">
             Account for <strong className="text-slate-200">{gymProfile.ownerName}</strong> ({gymProfile.phone}) is
             currently paused due to a <strong className="text-rose-400">pending subscription payment or billing issue</strong>.

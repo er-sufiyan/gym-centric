@@ -1,6 +1,6 @@
 const getApiBase = () => {
   if (import.meta.env.VITE_API_URL) {
-    return import.meta.env.VITE_API_URL;
+    return String(import.meta.env.VITE_API_URL).replace(/\/+$/, '');
   }
   if (typeof window !== 'undefined' && (window.location.port === '3000' || window.location.port === '5173')) {
     return 'http://localhost:5000/api/dashboard';
@@ -139,11 +139,17 @@ export async function apiAdminLogin(password) {
 }
 
 export async function apiVerifyAdminToken(token) {
-  const res = await fetch(`${AUTH_BASE}/admin-verify`, {
-    headers: { Authorization: `Bearer ${token}` }
-  });
-  if (!res.ok) return false;
-  const data = await res.json();
+  const { res, data } = await fetchJsonWithRetry(
+    `${AUTH_BASE}/admin-verify`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    { timeoutMs: 25000, retries: 2 }
+  );
+  if (res.status === 401 || res.status === 403) {
+    return false;
+  }
+  if (!res.ok) {
+    throw new Error(data?.message || `Server unavailable (${res.status})`);
+  }
   return Boolean(data?.success);
 }
 

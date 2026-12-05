@@ -336,7 +336,7 @@ export default function MobileAttendancePage() {
                       </div>
                     )}
 
-                    {isNotCheckedIn && (
+                    {isNotCheckedIn && !checkInResult.alreadyCheckedOut && (
                       <div className="pt-2">
                         <button
                           type="button"

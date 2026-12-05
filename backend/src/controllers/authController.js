@@ -261,15 +261,43 @@ exports.loginWithPassword = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please provide phone/email and password' });
     }
 
+    const clientIp = req.ip || 'unknown';
+    const normId = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : extractLast10(rawIdentifier) || rawIdentifier;
+    const loginKey = `pwdLogin:${clientIp}:${normId}`;
+    const rateState = await enforceSlidingRateLimit({
+      key: loginKey,
+      maxAttempts: 5,
+      windowMs: 5 * 60 * 1000,
+      lockoutMs: 15 * 60 * 1000
+    });
+    if (rateState.blocked) {
+      return res.status(429).json({
+        success: false,
+        message: `Too many failed login attempts. Please wait ${Math.ceil(rateState.retryAfterSeconds / 60)} minute(s) before trying again.`
+      });
+    }
+
     const gym = await findGymByIdentifier(rawIdentifier, '+password');
 
     if (!gym) {
+      await recordRateLimitedFailure({ key: loginKey, ...rateState });
       return res.status(401).json({ success: false, message: 'No gym owner found with this account' });
     }
 
     const isMatch = await gym.matchPassword(password);
     if (!isMatch) {
+      const failRes = await recordRateLimitedFailure({ key: loginKey, ...rateState });
+      if (failRes.locked) {
+        return res.status(429).json({
+          success: false,
+          message: 'Too many incorrect password attempts. Login locked for 15 minutes.'
+        });
+      }
       return res.status(401).json({ success: false, message: 'Incorrect password' });
+    }
+
+    if (rateState.doc) {
+      await LoginAttempt.deleteOne({ key: loginKey });
     }
 
     const otp = generateCryptoOtp();
@@ -521,6 +549,17 @@ exports.register = async (req, res) => {
  */
 exports.getMe = async (req, res) => {
   try {
+    if (req.gym?.role === 'SUPER_ADMIN') {
+      return res.status(200).json({
+        success: true,
+        admin: {
+          id: 'superadmin',
+          name: 'Platform Super Admin',
+          role: 'SUPER_ADMIN'
+        }
+      });
+    }
+
     const gym = await Gym.findById(req.gym.id);
     if (!gym) {
       return res.status(404).json({ success: false, message: 'Gym not found' });

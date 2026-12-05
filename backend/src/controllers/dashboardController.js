@@ -11,6 +11,7 @@ const Attendance = require('../models/Attendance');
 const {
   TRASH_RETENTION_DAYS,
   TRASH_RETENTION_MS,
+  getStartOfMonthDate,
   getEndOfMonthDate,
   permanentlyDeleteMembers,
   runRetentionCleanup,
@@ -62,6 +63,8 @@ function getInitials(name = '') {
 }
 
 function serializeGym(g) {
+  const isSubscriptionActive =
+    g.status !== 'BLOCKED' && Boolean(g.validUntil) && new Date(g.validUntil) >= new Date();
   return {
     id: String(g._id),
     gymName: g.gymName,
@@ -76,7 +79,8 @@ function serializeGym(g) {
     attendanceQrToken: g.attendanceQrToken || '',
     validUntil: formatDisplayDate(g.validUntil),
     daysLeft: calcDaysLeft(g.validUntil),
-    status: g.status
+    status: g.status,
+    isSubscriptionActive
   };
 }
 
@@ -667,7 +671,7 @@ exports.getBootstrapData = async (req, res) => {
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
     const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfMonth = getStartOfMonthDate(now);
 
     const isSuperAdmin = req.gym.role === 'SUPER_ADMIN';
     const gymFilter = isSuperAdmin ? { role: { $ne: 'SUPER_ADMIN' } } : { _id: req.gym._id };
@@ -834,19 +838,35 @@ exports.createGymOwner = async (req, res) => {
     const cleanGymName = String(gymName || '').trim();
     const cleanOwnerName = String(ownerName || '').trim();
     const cleanPhone = String(phone || '').trim();
+    const last10 = cleanPhone.replace(/\D/g, '').slice(-10);
+    const cleanEmail = String(email || '').trim().toLowerCase();
 
-    if (!cleanGymName || !cleanOwnerName || cleanPhone.replace(/\D/g, '').length < 10) {
+    if (!cleanGymName || !cleanOwnerName || last10.length < 10) {
       return res.status(400).json({
         success: false,
         message: 'Gym Name, Owner Name, and a valid 10-digit phone number are required.'
       });
     }
 
-    const existing = await Gym.findOne({ phone: cleanPhone });
+    const existing = await Gym.findOne({
+      $or: [
+        { phone: cleanPhone },
+        { phone: { $regex: `${last10.split('').join('[\\s-]*')}$` } }
+      ]
+    });
     if (existing) {
       return res.status(400).json({ success: false, message: 'A gym with this phone number already exists' });
     }
 
+    if (cleanEmail) {
+      const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const existingEmail = await Gym.findOne({ email: { $regex: `^${escapedEmail}$`, $options: 'i' } });
+      if (existingEmail) {
+        return res.status(400).json({ success: false, message: 'A gym with this email already exists' });
+      }
+    }
+
+    const formattedPhone = `+91 ${last10.slice(0, 5)} ${last10.slice(5)}`;
     const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
     const priceMap = {
       BASE: { '10_DAYS': 0, '1_MONTH': 2000, '3_MONTHS': 5000, '6_MONTHS': 10000, '1_YEAR': 18000 },
@@ -862,13 +882,13 @@ exports.createGymOwner = async (req, res) => {
     const resolvedPassword =
       password && String(password).length >= 6
         ? String(password)
-        : `otp_${cleanPhone.replace(/\D/g, '').slice(-10)}_${crypto.randomBytes(4).toString('hex')}`;
+        : `otp_${last10}_${crypto.randomBytes(4).toString('hex')}`;
 
     const gym = await Gym.create({
       gymName: cleanGymName,
       ownerName: cleanOwnerName,
-      phone: cleanPhone,
-      email: String(email || '').trim().toLowerCase(),
+      phone: formattedPhone,
+      email: cleanEmail,
       city: String(city || 'India').trim(),
       address: String(address || city || 'India').trim(),
       password: resolvedPassword,
@@ -974,13 +994,20 @@ exports.deleteGymOwner = async (req, res) => {
  */
 exports.updateGymPlan = async (req, res) => {
   try {
-    const { saasPlan, duration, amount, paymentMode } = req.body;
+    const { saasPlan, duration = '1_MONTH', amount = 0, paymentMode = 'UPI' } = req.body || {};
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      return res.status(400).json({ success: false, message: 'A valid non-negative amount is required.' });
+    }
+
     const gym = await Gym.findById(req.params.gymId);
     if (!gym) return res.status(404).json({ success: false, message: 'Gym not found' });
 
     const resolvedPlan = ['BASE', 'PRO', 'PRO+'].includes(saasPlan) ? saasPlan : gym.saasPlan;
     const durationMap = { '10_DAYS': 10, '1_MONTH': 30, '3_MONTHS': 90, '6_MONTHS': 180, '1_YEAR': 365 };
-    const days = durationMap[duration] || 30;
+    const safeDuration = durationMap[duration] ? duration : '1_MONTH';
+    const days = durationMap[safeDuration];
+    const resolvedMode = String(paymentMode).toUpperCase() === 'CASH' ? 'CASH' : 'UPI';
     const nextExpiry = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
     gym.saasPlan = resolvedPlan;
@@ -994,9 +1021,9 @@ exports.updateGymPlan = async (req, res) => {
       gymName: gym.gymName,
       ownerName: gym.ownerName,
       invoiceNo,
-      amount: Number(amount),
-      mode: paymentMode,
-      notes: `${resolvedPlan} Plan (${duration.replace('_', ' ')})`,
+      amount: parsedAmount,
+      mode: resolvedMode,
+      notes: `${resolvedPlan} Plan (${safeDuration.replace('_', ' ')})`,
       paymentDate: new Date()
     });
 
@@ -1072,7 +1099,8 @@ exports.createMember = async (req, res) => {
       planPrice,
       planDurationDays = 30,
       photoUrl,
-      photoFileId = ''
+      photoFileId = '',
+      receiptNo: requestedReceiptNo = ''
     } = req.body;
     const resolvedPaymentMode = String(paymentMode).toUpperCase() === 'UPI' ? 'UPI' : 'CASH';
 
@@ -1115,7 +1143,10 @@ exports.createMember = async (req, res) => {
 
     const expiryDate = new Date(Date.now() + resolvedDurationDays * 24 * 60 * 60 * 1000);
     const now = new Date();
-    const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cleanedReceiptNo = String(requestedReceiptNo || '').trim();
+    const receiptNo = /^RCP-[A-Z0-9-]{3,16}$/i.test(cleanedReceiptNo)
+      ? cleanedReceiptNo
+      : `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const gym = await Gym.findById(gymId).select('gymName');
     const { sendBillingNotification } = require('../services/billingNotificationService');
@@ -1491,7 +1522,14 @@ exports.deleteGymPlan = async (req, res) => {
 exports.recordMemberPayment = async (req, res) => {
   try {
     const { gymId } = req.params;
-    const { memberId, amount, mode = 'CASH', extendDays = 30, notes = 'Membership Renewal' } = req.body || {};
+    const {
+      memberId,
+      amount,
+      mode = 'CASH',
+      extendDays = 30,
+      notes = 'Membership Renewal',
+      receiptNo: requestedReceiptNo = ''
+    } = req.body || {};
 
     const parsedAmount = Number(amount);
     const parsedExtendDays = Number(extendDays);
@@ -1511,7 +1549,10 @@ exports.recordMemberPayment = async (req, res) => {
     // Stack new plan days onto remaining active days instead of overwriting them
     const baseDate = existingExpiry.getTime() > now.getTime() ? existingExpiry : now;
     const nextExpiry = new Date(baseDate.getTime() + parsedExtendDays * 24 * 60 * 60 * 1000);
-    const receiptNo = `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cleanedReceiptNo = String(requestedReceiptNo || '').trim();
+    const receiptNo = /^RCP-[A-Z0-9-]{3,16}$/i.test(cleanedReceiptNo)
+      ? cleanedReceiptNo
+      : `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const gym = await Gym.findById(gymId).select('gymName');
     const { sendBillingNotification } = require('../services/billingNotificationService');
@@ -1543,23 +1584,13 @@ exports.recordMemberPayment = async (req, res) => {
     member.lastReminderMilestone = null;
     member.lastReminderSentAt = null;
     member.planName = notes;
-    member.planPrice = Number(amount);
-    member.planDurationDays = Number(extendDays) > 0 ? Number(extendDays) : member.planDurationDays || 30;
+    member.planPrice = parsedAmount;
+    member.planDurationDays = parsedExtendDays > 0 ? parsedExtendDays : member.planDurationDays || 30;
     member.planStartedAt = now;
     member.expiryDate = nextExpiry;
     member.lastInteractionDate = now;
     member.totalCheckIns = 0;
     await member.save();
-
-    if (member.status === 'ACTIVE') {
-      // Clear stale paused/expired denial from today once member is reactivated
-      await Attendance.deleteMany({
-        gymId: req.params.gymId,
-        memberId: member._id,
-        dateKey: getIstDateKey(),
-        status: 'DENIED'
-      });
-    }
 
     const [payment, ledgerEntry] = await Promise.all([
       Payment.create({
@@ -1569,8 +1600,8 @@ exports.recordMemberPayment = async (req, res) => {
         memberName: member.name,
         rollNo: member.rollNo,
         planName: notes,
-        amount: Number(amount),
-        mode,
+        amount: parsedAmount,
+        mode: resolvedMode,
         notes,
         paymentDate: now
       }),
@@ -1581,8 +1612,8 @@ exports.recordMemberPayment = async (req, res) => {
         memberName: member.name,
         rollNo: member.rollNo,
         planName: notes,
-        amount: Number(amount),
-        mode,
+        amount: parsedAmount,
+        mode: resolvedMode,
         paymentDate: now,
         expiresAt: getEndOfMonthDate(now)
       }),
@@ -1594,9 +1625,9 @@ exports.recordMemberPayment = async (req, res) => {
         memberId: String(member._id),
         memberName: member.name,
         rollNo: member.rollNo,
-        amount: Number(amount),
-        mode,
-        details: `Receipt #${receiptNo} • ${notes} (+${extendDays}d) • Attendance history reset for new plan`
+        amount: parsedAmount,
+        mode: resolvedMode,
+        details: `Receipt #${receiptNo} • ${notes} (+${parsedExtendDays}d) • Attendance history reset for new plan`
       }).catch(() => {})
     ]);
 
@@ -2417,14 +2448,19 @@ exports.deleteMemberAttendanceRecord = async (req, res) => {
     }).catch(() => {});
 
     const calendarMonth = getIstCalendarMonthRange();
+    const trashedIds = await Member.find({ gymId, isDeleted: true }).distinct('_id');
+    const trashedExclude = trashedIds.length > 0 ? { memberId: { $nin: trashedIds } } : {};
+
     const [todayGrantedCount, monthlyGrantedDocs, memberLogs, planDurationLookup] = await Promise.all([
       Attendance.countDocuments({
         gymId,
+        ...trashedExclude,
         dateKey: calendarMonth.todayKey,
         status: 'GRANTED'
       }),
       Attendance.find({
         gymId,
+        ...trashedExclude,
         dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey },
         status: 'GRANTED'
       })
@@ -2470,9 +2506,12 @@ exports.downloadMonthlyAttendancePdf = async (req, res) => {
     const requestedDate = String(req.query?.date || '').trim();
     const isDaily = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate);
 
+    const trashedIds = await Member.find({ gymId, isDeleted: true }).distinct('_id');
+    const trashedExclude = trashedIds.length > 0 ? { memberId: { $nin: trashedIds } } : {};
+
     const query = isDaily
-      ? { gymId, dateKey: requestedDate }
-      : { gymId, dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey } };
+      ? { gymId, ...trashedExclude, dateKey: requestedDate }
+      : { gymId, ...trashedExclude, dateKey: { $gte: calendarMonth.monthStartKey, $lte: calendarMonth.monthEndKey } };
 
     const [rawPdfDocs, allGymMembers] = await Promise.all([
       Attendance.find(query).sort({ checkedInAt: 1 }).limit(5000),
@@ -2884,6 +2923,7 @@ exports.publicMobileCheckIn = async (req, res) => {
 
     const result = await processMemberAttendanceCheckIn({
       gymId: gym._id,
+      gymName: gym.gymName || 'GymCentric',
       member,
       source: 'MOBILE_QR',
       action

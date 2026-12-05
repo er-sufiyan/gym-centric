@@ -18,12 +18,16 @@ export default function BroadcastMessageModal({
   const [selectedGroupId, setSelectedGroupId] = useState(groups[0]?.id || 'ALL');
   const [message, setMessage] = useState(groups[0]?.defaultMessage || '');
   const [hasEdited, setHasEdited] = useState(false);
+  const [sentIds, setSentIds] = useState(() => new Set());
+  const [multiHint, setMultiHint] = useState('');
 
   useEffect(() => {
     if (isOpen && groups.length > 0) {
       setSelectedGroupId(groups[0].id);
       setMessage(groups[0].defaultMessage || '');
       setHasEdited(false);
+      setSentIds(new Set());
+      setMultiHint('');
     }
   }, [isOpen]);
 
@@ -34,12 +38,13 @@ export default function BroadcastMessageModal({
 
   const handleSelectGroup = (grp) => {
     setSelectedGroupId(grp.id);
+    setMultiHint('');
     if (!hasEdited) {
       setMessage(grp.defaultMessage || '');
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!message.trim() || recipients.length === 0) return;
 
@@ -48,12 +53,23 @@ export default function BroadcastMessageModal({
       if (phone) {
         window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
       }
+      if (onDispatch) {
+        onDispatch(activeGroup, message);
+      }
+      onClose();
+      return;
     }
 
-    if (onDispatch) {
-      onDispatch(activeGroup, message);
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(message);
+      }
+    } catch {
+      // ignore clipboard restrictions
     }
-    onClose();
+    setMultiHint(
+      `Message copied! Browsers block opening ${recipients.length} WhatsApp tabs at once — click each recipient's WhatsApp button below to send.`
+    );
   };
 
   return (
@@ -181,9 +197,14 @@ export default function BroadcastMessageModal({
                           href={`https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[10px] font-bold flex items-center gap-1 flex-shrink-0"
+                          onClick={() => setSentIds((prev) => new Set(prev).add(r.id))}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 flex-shrink-0 ${
+                            sentIds.has(r.id)
+                              ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300'
+                          }`}
                         >
-                          WhatsApp <ExternalLink className="w-3 h-3" />
+                          {sentIds.has(r.id) ? 'Opened' : 'WhatsApp'} <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
                     </div>
@@ -193,6 +214,12 @@ export default function BroadcastMessageModal({
             </div>
           </div>
 
+          {multiHint && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] font-semibold">
+              {multiHint}
+            </div>
+          )}
+
           {/* Actions */}
           <div className="flex gap-2.5 pt-1">
             <button
@@ -200,14 +227,17 @@ export default function BroadcastMessageModal({
               onClick={onClose}
               className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition-colors"
             >
-              Cancel
+              {recipients.length > 1 ? 'Done' : 'Cancel'}
             </button>
             <button
               type="submit"
               disabled={recipients.length === 0 || !message.trim()}
               className="flex-1 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#060b0e] font-extrabold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20"
             >
-              <Send className="w-3.5 h-3.5" /> Send to {activeGroup?.label} ({recipients.length})
+              <Send className="w-3.5 h-3.5" />
+              {recipients.length === 1
+                ? `Send to ${activeGroup?.label} (1)`
+                : `Copy Message (${recipients.length})`}
             </button>
           </div>
         </form>

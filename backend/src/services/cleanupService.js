@@ -9,12 +9,22 @@ const AuditLog = require('../models/AuditLog');
 const TRASH_RETENTION_DAYS = 30;
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
-function getEndOfMonthDate(date = new Date()) {
-  return new Date(date.getFullYear(), date.getMonth() + 1, 1, 0, 0, 0, 0);
+function getIstMonthKeyParts(date = new Date()) {
+  const dateKey = new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const [yearStr, monthStr] = dateKey.split('-');
+  return { year: Number(yearStr), month: Number(monthStr) };
 }
 
 function getStartOfMonthDate(date = new Date()) {
-  return new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
+  const { year, month } = getIstMonthKeyParts(date);
+  return new Date(`${year}-${String(month).padStart(2, '0')}-01T00:00:00+05:30`);
+}
+
+function getEndOfMonthDate(date = new Date()) {
+  const { year, month } = getIstMonthKeyParts(date);
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return new Date(`${nextYear}-${String(nextMonth).padStart(2, '0')}-01T00:00:00+05:30`);
 }
 
 /**

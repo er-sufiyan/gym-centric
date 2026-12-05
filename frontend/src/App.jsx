@@ -148,18 +148,23 @@ export default function App() {
     const init = async () => {
       if (isAdminRoute) {
         if (adminSession?.token) {
-          const valid = await apiVerifyAdminToken(adminSession.token);
-          if (!active) return;
-          if (!valid) {
-            try {
-              localStorage.removeItem(ADMIN_SESSION_KEY);
-            } catch {
-              // ignore
+          try {
+            const valid = await apiVerifyAdminToken(adminSession.token);
+            if (!active) return;
+            if (!valid) {
+              try {
+                localStorage.removeItem(ADMIN_SESSION_KEY);
+              } catch {
+                // ignore
+              }
+              setAdminSession(null);
+              return;
             }
-            setAdminSession(null);
-            return;
+            await syncFromDatabase(adminSession.token);
+          } catch {
+            if (!active) return;
+            setDbConnected(false);
           }
-          await syncFromDatabase(adminSession.token);
         }
       } else if (authenticatedOwner?.token) {
         await syncFromDatabase(authenticatedOwner.token);

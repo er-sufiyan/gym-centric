@@ -22,7 +22,8 @@ const auditLogSchema = new mongoose.Schema(
         'MEMBER_RESTORED',
         'MEMBER_DELETED',
         'PAYMENT_RECORDED',
-        'STATUS_CHANGED'
+        'STATUS_CHANGED',
+        'ATTENDANCE_REMOVED'
       ],
       required: true
     },
