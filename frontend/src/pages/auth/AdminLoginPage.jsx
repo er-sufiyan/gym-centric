@@ -91,7 +91,6 @@ export default function AdminLoginPage({ onAdminLoginSuccess, onGoOwnerPortal })
             </div>
             <div>
               <h2 className="text-sm font-bold text-white">Protected Admin Access</h2>
-              <p className="text-[11px] text-slate-400">Hashed Auth • 5 attempts/min • 15-min lockout</p>
             </div>
           </div>
 
