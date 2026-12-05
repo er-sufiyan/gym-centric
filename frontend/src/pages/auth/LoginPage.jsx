@@ -12,6 +12,7 @@ import {
   Dumbbell,
   Phone
 } from 'lucide-react';
+import Logo from '../../components/common/Logo';
 
 const AUTH_API_BASE = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL.replace(/\/dashboard\/?$/, '/auth')
@@ -256,21 +257,12 @@ export default function LoginPage({ gyms = [], onLoginSuccess }) {
 
       <div className="w-full max-w-md z-10">
         {/* Brand Header */}
-        <div className="flex flex-col items-center mb-7">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center font-extrabold text-base text-cyan-400">
-              GC
-            </div>
-            <div>
-              <h1 className="text-xl font-extrabold text-white tracking-wide leading-tight">
-                GymCentric<span className="text-cyan-400">.</span>
-              </h1>
-              <p className="text-[10px] font-semibold tracking-[0.18em] text-slate-400 uppercase mt-0.5">
-                GYM OWNER PORTAL
-              </p>
-            </div>
-          </div>
-          <p className="text-xs text-slate-400 mt-3 text-center">
+        <div className="flex flex-col items-center mb-6">
+          <Logo variant="banner" size="md" />
+          <p className="text-[10px] font-bold tracking-[0.2em] text-cyan-400 uppercase mt-3">
+            GYM OWNER PORTAL
+          </p>
+          <p className="text-xs text-slate-400 mt-1.5 text-center">
             Sign in with your registered Email or Mobile OTP to manage your gym
           </p>
         </div>

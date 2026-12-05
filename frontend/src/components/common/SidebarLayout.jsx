@@ -10,6 +10,7 @@ import {
   Dumbbell,
   ChevronDown
 } from 'lucide-react';
+import gymcentricIcon from '../../assets/images/gymcentric_icon.png';
 
 export default function SidebarLayout({
   brandInitial = 'GC',
@@ -38,18 +39,20 @@ export default function SidebarLayout({
   const sidebarContent = (
     <div className="flex flex-col h-full justify-between px-4 py-5 select-none">
       <div>
-        {/* Brand Block (Matching Reference Top-Left) */}
+        {/* Brand Block */}
         <div className="flex items-center justify-between px-2 mb-8">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center font-extrabold text-sm text-cyan-400">
-              {brandInitial}
-            </div>
-            <div>
-              <p className="text-sm font-extrabold text-white tracking-wide leading-tight">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={gymcentricIcon}
+              alt={`${brandName} Logo`}
+              className="w-10 h-10 rounded-xl object-cover flex-shrink-0 shadow-md shadow-cyan-500/15"
+            />
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-white tracking-wide leading-tight truncate">
                 {brandName}
                 <span className="text-cyan-400">.</span>
               </p>
-              <p className="text-[10px] font-semibold tracking-[0.16em] text-slate-400 uppercase mt-0.5">
+              <p className="text-[10px] font-semibold tracking-[0.16em] text-slate-400 uppercase mt-0.5 truncate">
                 {brandSubtitle}
               </p>
             </div>
