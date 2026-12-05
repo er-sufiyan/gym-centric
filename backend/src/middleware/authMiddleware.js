@@ -1,15 +1,15 @@
 const jwt = require('jsonwebtoken');
 const Gym = require('../models/Gym');
 
-const FALLBACK_DEV_JWT_SECRET = 'gymcentric_jwt_secret';
-
 function getJwtSecret() {
   const configured = (process.env.JWT_SECRET || '').trim();
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
-    console.warn('[SECURITY WARNING] JWT_SECRET is not set in production environment!');
+  if (!configured) {
+    throw new Error('JWT_SECRET is not configured');
   }
-  return FALLBACK_DEV_JWT_SECRET;
+  if (configured.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters');
+  }
+  return configured;
 }
 
 exports.getJwtSecret = getJwtSecret;
